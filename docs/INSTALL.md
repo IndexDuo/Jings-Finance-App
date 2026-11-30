@@ -77,6 +77,9 @@ paycheck, apply `lib/db/migrations/0002_additional_investment_entries.sql`.
 Run it in the same upgrade window as the app update. The migration keeps the
 original records and their money moves.
 
+To enable corrections to confirmed bill amounts on an existing installation,
+apply `lib/db/migrations/0003_bill_payment_corrections.sql` once before upgrading the app.
+
 In Supabase **Authentication → URL Configuration**, set:
 
 - **Site URL:** `http://localhost:3000`

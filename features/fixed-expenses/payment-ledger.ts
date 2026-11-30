@@ -1,3 +1,4 @@
+import { PublicActionError } from "@/lib/action-error";
 import { getUserToday } from "@/lib/user-timezone";
 import { syncBillFunding, settleTrackedBill } from "./funding";
 import { format } from "date-fns";
@@ -193,12 +194,6 @@ export async function linkFixedExpensePayment(
   if (occurrence?.transactionId && occurrence.transactionId !== args.transactionId) {
     throw new Error("This bill occurrence is already logged");
   }
-  if (occurrence && (occurrence.actualCents !== args.actualCents || occurrence.paidDate !== args.paidDate)) {
-    const [settlement] = await tx.select({ id: schema.billSettlements.id }).from(schema.billSettlements)
-      .where(and(eq(schema.billSettlements.userId, args.userId), eq(schema.billSettlements.paymentId, occurrence.id)));
-    if (settlement) throw new Error("This bill has settled funding. Review its funding and released money before changing the payment.");
-  }
-
   const previousActualCents = occurrence?.actualCents ?? 0;
   const payment = occurrence
     ? (
@@ -251,9 +246,11 @@ export async function linkFixedExpensePayment(
   const [recovery] = await tx.select().from(schema.creditCardCommitments)
     .where(and(eq(schema.creditCardCommitments.userId, args.userId),
       eq(schema.creditCardCommitments.sourceTransactionId, args.transactionId)));
-  if (recovery && (recovery.fundedCents > overage ||
-      (recovery.completedAt && recovery.originalCents !== overage))) {
-    throw new Error("This bill has funded recovery. Adjust that funding before changing its overage.");
+  if (recovery && recovery.fundedCents > overage) {
+    throw new PublicActionError("This bill already has more funded recovery than the new overage.");
+  }
+  if (recovery?.completedAt && recovery.originalCents !== overage) {
+    throw new PublicActionError("Reopen the completed recovery before changing this bill.");
   }
   if (overage > 0) {
     const configuration = await loadFinancialConfiguration(args.userId, tx);

@@ -1124,13 +1124,7 @@ function CreditCardPayoffCard({
                         <div className="flex items-center justify-between gap-4">
                             <div className="min-w-0">
                                 <div className="flex items-center gap-1 text-[15px] text-label">
-                                    <span>
-                                        {commitment.name}
-                                        {commitment.purpose ===
-                                        "checking-recovery"
-                                            ? " recovery"
-                                            : ""}
-                                    </span>
+                                    <span>{commitment.name}</span>
                                     <button
                                         type="button"
                                         onClick={() =>

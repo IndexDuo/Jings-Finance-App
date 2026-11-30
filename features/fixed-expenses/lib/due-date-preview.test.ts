@@ -177,20 +177,20 @@ describe("bill settlement preview", () => {
       reservedCents: 1333,
       actualCents: 0,
     });
-    expect(first.newReleaseCents).toBe(1333);
+    expect(first.releaseDeltaCents).toBe(1333);
     expect(
       previewBillSettlement({
         reservedCents: 1333,
         actualCents: 0,
         previousReceipt: first.receipt,
-      }).newReleaseCents,
+      }).releaseDeltaCents,
     ).toBe(0);
   });
 
   it("cannot create a $20 release when no money was reserved", () => {
     expect(
       previewBillSettlement({ reservedCents: 0, actualCents: 0 })
-        .newReleaseCents,
+        .releaseDeltaCents,
     ).toBe(0);
   });
 
@@ -208,17 +208,18 @@ describe("bill settlement preview", () => {
     },
   );
 
-  it("requires reconciliation if a skipped bill is later changed to paid", () => {
+  it("retracts the previous release if a skipped bill is later paid", () => {
     const { receipt } = previewBillSettlement({
       reservedCents: 2000,
       actualCents: 0,
     });
-    expect(() =>
-      previewBillSettlement({
-        reservedCents: 2000,
-        actualCents: 2000,
-        previousReceipt: receipt,
-      }),
-    ).toThrow(/review/);
+    expect(previewBillSettlement({
+      reservedCents: 2000,
+      actualCents: 2000,
+      previousReceipt: receipt,
+    }).releaseDeltaCents).toBe(-2000);
+    expect(() => previewBillSettlement({
+      reservedCents: 2100, actualCents: 2000, previousReceipt: receipt,
+    })).toThrow(/recorded reserve/);
   });
 });

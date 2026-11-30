@@ -128,7 +128,7 @@ export function previewBillSettlement(input: {
   reservedCents: number;
   actualCents: number;
   previousReceipt?: BillSettlementReceipt;
-}): { receipt: BillSettlementReceipt; newReleaseCents: number } {
+}): { receipt: BillSettlementReceipt; releaseDeltaCents: number } {
   requireCents(input.reservedCents);
   requireCents(input.actualCents);
   const receipt: BillSettlementReceipt = {
@@ -138,17 +138,8 @@ export function previewBillSettlement(input: {
     releasedCents: Math.max(0, input.reservedCents - input.actualCents),
     shortfallCents: Math.max(0, input.actualCents - input.reservedCents),
   };
-  if (input.previousReceipt) {
-    for (const field of Object.keys(
-      receipt,
-    ) as (keyof BillSettlementReceipt)[]) {
-      if (input.previousReceipt[field] !== receipt[field]) {
-        throw new Error(
-          "A settled bill changed; review its existing release and assignments before correcting it.",
-        );
-      }
-    }
-    return { receipt: { ...input.previousReceipt }, newReleaseCents: 0 };
+  if (input.previousReceipt && input.previousReceipt.reservedCents !== input.reservedCents) {
+    throw new Error("A settled bill must keep its recorded reserve.");
   }
-  return { receipt, newReleaseCents: receipt.releasedCents };
+  return { receipt, releaseDeltaCents: receipt.releasedCents - (input.previousReceipt?.releasedCents ?? 0) };
 }

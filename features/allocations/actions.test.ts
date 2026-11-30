@@ -1,3 +1,4 @@
+import { loadPriorityPlans } from "@/features/credit-card/priority-plans";
 import { syncBillFunding, loadBillFunding } from "@/features/fixed-expenses/funding";
 import { sql } from "drizzle-orm";
 import { readFileSync, readdirSync } from "node:fs";
@@ -861,6 +862,68 @@ describe("due-date fixed bill funding", () => {
     expect(await db.select().from(schema.billSettlements)).toHaveLength(1);
     await expect(db.insert(schema.paycheckAllocations).values({ userId: state.user, releasedBillId: receipt.id, periodStartDate: state.today, targetKind: "investment", amountCents: 1 })).rejects.toThrow();
   });
+  it("corrects a confirmed rent in either direction using the same receipt and recovery", async () => {
+    await db.insert(schema.fixedExpenses).values({ id: billId, userId: state.user, name: "Rent",
+      amountCents: 120000, frequency: "monthly", dueDay: 1, nextDueDate: "2031-04-01" });
+    await syncBillFunding(state.user, state.today);
+    state.today = "2031-04-01";
+    const confirmRent = () => confirmFixedExpensePayment({ fixedExpenseId: billId,
+      dueDate: state.today, paidDate: state.today, actualCents: 120000 });
+    expect(await confirmRent()).toEqual({ ok: true });
+    state.today = "2031-05-01";
+    expect(await confirmRent()).toEqual({ ok: true });
+    const [receipt] = await db.select().from(schema.billSettlements);
+    const payments = await db.select().from(schema.fixedExpensePayments);
+    const payment = payments.find(row => row.id === receipt.paymentId)!;
+    const edit = (cents: number) => updateTransaction({ id: payment.transactionId!, date: payment.paidDate,
+      category: "fixed", fixedExpenseId: billId, fixedExpenseDueDate: payment.dueDate, amountCents: -cents });
+
+    for (const cents of [127635, 127635, 125000]) {
+      expect(await edit(cents)).toEqual({ ok: true });
+      const plans = await loadPriorityPlans(state.user);
+      expect(plans).toHaveLength(1);
+      expect(plans[0]).toMatchObject({ originalCents: cents - 120000, name: "Rent (May 1, 2031)",
+        sourceTransactionId: payment.transactionId, startDate: "2031-05-09", dueDate: "2031-05-09" });
+    }
+    const [originalPlan] = await loadPriorityPlans(state.user);
+    expect(await edit(110000)).toEqual({ ok: true });
+    expect(await loadPriorityPlans(state.user)).toHaveLength(0);
+    expect(await db.select().from(schema.billSettlements)).toMatchObject([{ id: receipt.id, reservedCents: 120000,
+      actualCents: 110000, usedCents: 110000, releasedCents: 10000, shortfallCents: 0 }]);
+    expect(await edit(127635)).toEqual({ ok: true });
+    expect(await loadPriorityPlans(state.user)).toMatchObject([{ id: originalPlan.id, originalCents: 7635 }]);
+    expect((await loadAllocationSources(state.user, state.today)).sources.some(s => s.kind === "bill-release")).toBe(false);
+    expect((await db.select().from(schema.fixedExpenses))[0].amountCents).toBe(120000);
+    const entries = await db.select().from(schema.fixedExpensePaymentEvents);
+    expect(entries.filter(e => e.paymentId === payment.id).map(e => e.amountDeltaCents)).toEqual([120000,7635,-2635,-15000,17635]);
+
+    await expect(db.execute(sql`UPDATE fixed_expense_payments SET actual_cents=1 WHERE id=${payment.id}`)).rejects.toThrow();
+    await expect(db.execute(sql`UPDATE bill_settlements SET settled_date='2031-04-30' WHERE id=${receipt.id}`)).rejects.toThrow();
+    state.today = "2031-05-09";
+    expect(await syncCreditCardFunding()).toMatchObject({ ok: true });
+    expect(await edit(120000)).toMatchObject({ ok: false, error: expect.stringContaining("funded recovery") });
+    expect(await loadPriorityPlans(state.user)).toMatchObject([{ originalCents: 7635, fundedCents: 7635 }]);
+    expect((await db.select().from(schema.billSettlements))[0].actualCents).toBe(127635);
+  });
+
+  it("preserves allocated bill savings and rolls back an edit that would spend them", async () => {
+    await startNewCycle();
+    state.today = "2031-05-01";
+    expect(await confirmFixedExpensePayment({ fixedExpenseId: billId, dueDate: state.today,
+      paidDate: state.today, actualCents: 1000 })).toEqual({ ok: true });
+    const available = await loadAllocationSources(state.user, state.today);
+    const release = available.sources.find(s => s.kind === "bill-release")!;
+    expect(await recordAllocations({ periodStartIso: available.currentPayIso,
+      sources: [{ key: release.key, amountCents: 1000 }], entries: [{ targetKind: "piggy", amountCents: 1000 }] })).toEqual({ ok: true });
+    const payment = (await db.select().from(schema.fixedExpensePayments)).find(p => p.dueDate === state.today)!;
+    expect(await updateTransaction({ id: payment.transactionId!, date: state.today, category: "fixed",
+      fixedExpenseId: billId, fixedExpenseDueDate: state.today, amountCents: -1500 })).toEqual({
+      ok: false, error: "This edit would use $5.00 already assigned from this bill.",
+    });
+    expect((await db.select().from(schema.billSettlements))[0]).toMatchObject({ actualCents: 1000, releasedCents: 1000 });
+    expect((await db.select().from(schema.transactions)).find(t => t.id === payment.transactionId)?.amountCents).toBe(-1000);
+  });
+
   it("deducts the same tracked reserve before both plan saving and recovery funding", async () => {
     await startNewCycle();
     state.today = "2031-04-11";

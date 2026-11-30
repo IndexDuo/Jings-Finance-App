@@ -1,5 +1,6 @@
 import { addDays, format } from "date-fns";
 import { and, eq } from "drizzle-orm";
+import { PublicActionError } from "@/lib/action-error";
 import { db, schema } from "@/lib/db";
 import { parseLocalIsoDate } from "@/lib/dates";
 import { loadFinancialConfiguration } from "@/features/financial-settings/server";
@@ -144,10 +145,25 @@ export async function settleTrackedBill(conn: Conn, userId: string, paymentId: s
     if (due > payment.dueDate) break;
   }
   if (!scheduled) throw new Error("Use this bill's scheduled due date so its payment matches its reserved money.");
-  if (payment.paidDate > settledDate) throw new Error("Confirm this tracked bill on or after its payment date");
+  if (payment.paidDate > settledDate) throw new PublicActionError("Confirm this bill on or after its payment date.");
   const existing = state.settlements.find(s => s.paymentId === paymentId);
   const reservedCents = state.events.filter(e => e.fixedExpenseId === payment.fixedExpenseId && e.dueDate === payment.dueDate).reduce((sum,e) => sum + e.amountCents, 0);
-  const { receipt } = previewBillSettlement({ reservedCents, actualCents: payment.actualCents, previousReceipt: existing });
-  if (!existing) await conn.insert(schema.billSettlements).values({ userId, paymentId, fixedExpenseId: payment.fixedExpenseId, dueDate: payment.dueDate, settledDate, ...receipt });
+  const { receipt, releaseDeltaCents } = previewBillSettlement({ reservedCents, actualCents: payment.actualCents, previousReceipt: existing });
+  if (!existing) {
+    await conn.insert(schema.billSettlements).values({ userId, paymentId, fixedExpenseId: payment.fixedExpenseId,
+      dueDate: payment.dueDate, settledDate, ...receipt });
+  } else if (existing.actualCents !== receipt.actualCents) {
+    if (releaseDeltaCents < 0) {
+      const assignments = await conn.select({ cents: schema.paycheckAllocations.amountCents })
+        .from(schema.paycheckAllocations).where(and(eq(schema.paycheckAllocations.userId, userId),
+          eq(schema.paycheckAllocations.releasedBillId, existing.id)));
+      const assigned = assignments.reduce((sum, row) => sum + row.cents, 0);
+      if (assigned > receipt.releasedCents) {
+        throw new PublicActionError(`This edit would use ${money(assigned - receipt.releasedCents)} already assigned from this bill.`);
+      }
+    }
+    await conn.update(schema.billSettlements).set(receipt)
+      .where(and(eq(schema.billSettlements.userId, userId), eq(schema.billSettlements.id, existing.id)));
+  }
   return receipt;
 }

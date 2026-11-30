@@ -1,7 +1,8 @@
+import { loadPriorityPlans } from "@/features/credit-card/priority-plans";
 import { getUserToday } from "@/lib/user-timezone";
 import { loadFinancialConfiguration } from "@/features/financial-settings/server";
 import { format } from "date-fns";
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { addDays, differenceInCalendarDays, isBefore } from "date-fns";
 import { redirect } from "next/navigation";
 
@@ -22,34 +23,7 @@ export default async function GoalsPage() {
   const [configuration, goalRows, priorityRows, linkedPurchaseRows] = await Promise.all([
     loadFinancialConfiguration(user.id),
     loadPlanSummaries(user.id),
-    db
-      .select({
-        id: schema.creditCardCommitments.id,
-        sourceTransactionId: schema.creditCardCommitments.sourceTransactionId,
-        name: schema.creditCardCommitments.name,
-        purpose: schema.creditCardCommitments.purpose,
-        recoveryTarget: schema.creditCardCommitments.recoveryTarget,
-        recoveryTargetLabel: schema.creditCardCommitments.recoveryTargetLabel,
-        originalCents: schema.creditCardCommitments.originalCents,
-        fundedCents: schema.creditCardCommitments.fundedCents,
-        dueDate: schema.creditCardCommitments.dueDate,
-        startDate: schema.creditCardCommitments.startDate,
-        completedAt: schema.creditCardCommitments.completedAt,
-        sourceDate: schema.transactions.date,
-        sourceGoalId: schema.transactions.goalId,
-      })
-      .from(schema.creditCardCommitments)
-      .leftJoin(
-        schema.transactions,
-        eq(schema.transactions.id, schema.creditCardCommitments.sourceTransactionId),
-      )
-      .where(
-        and(
-          eq(schema.creditCardCommitments.userId, user.id),
-          isNull(schema.creditCardCommitments.archivedAt),
-        ),
-      )
-      .orderBy(schema.creditCardCommitments.dueDate),
+    loadPriorityPlans(user.id),
     db
       .select({
         id: schema.transactions.id,

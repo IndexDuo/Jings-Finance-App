@@ -1,7 +1,8 @@
 import { syncBillFunding, loadBillFunding } from "@/features/fixed-expenses/funding";
 import { fixedPaymentRecoveryCents } from "@/features/fixed-expenses/recovery-query";
+import { loadPriorityPlans } from "@/features/credit-card/priority-plans";
 import { getTableColumns } from "drizzle-orm";
-import { and, between, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, between, eq, isNotNull } from "drizzle-orm";
 import { differenceInCalendarDays, format } from "date-fns";
 import { db, schema } from "@/lib/db";
 import { parseLocalIsoDate } from "@/lib/dates";
@@ -33,7 +34,7 @@ export async function loadPaycheckState(userId: string, asOfDate: string, conn?:
   const [availableAllocation, goalSummaries, cardRows] = await Promise.all([
     readAllocationSources(userId, asOfDate, connection),
     loadPlanSummaries(userId, connection),
-    connection.select().from(schema.creditCardCommitments).where(and(eq(schema.creditCardCommitments.userId, userId), isNull(schema.creditCardCommitments.archivedAt))).orderBy(schema.creditCardCommitments.dueDate),
+    loadPriorityPlans(userId, connection),
   ]);
   const { settings, envelopes: envelopeRows, financialSnapshot } = availableAllocation;
   const { configuration } = availableAllocation;

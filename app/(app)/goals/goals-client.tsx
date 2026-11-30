@@ -534,7 +534,7 @@ export function GoalsClient({
               <summary className="cursor-pointer list-none">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate text-[15px] font-medium text-label">
+                    <p className="break-words text-[15px] font-medium text-label">
                       {plan.name}
                     </p>
                     <p className="mt-0.5 text-[13px] text-system-green">
@@ -560,7 +560,6 @@ export function GoalsClient({
                   Started {fmtDate(plan.startDate)}, target{" "}
                   {fmtDate(plan.dueDate)}
                 </p>
-                {plan.expenseDate && <p>Expense {fmtDate(plan.expenseDate)}</p>}
                 {plan.completedAt && (
                   <p>Completed {fmtDate(plan.completedAt.slice(0, 10))}</p>
                 )}
@@ -700,7 +699,7 @@ function PriorityPlanCard({
       <div className="px-5 py-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-[18px] font-semibold leading-snug text-label">
+            <h2 className="text-balance break-words text-[18px] font-semibold leading-snug text-label">
               {plan.name}
             </h2>
             <p className="mt-1 text-[13px] text-secondary-label">
@@ -708,11 +707,6 @@ function PriorityPlanCard({
                 ? "Card payoff"
                 : priorityTargetLabel(plan)}
             </p>
-            {plan.expenseDate && (
-              <p className="mt-1 text-[12px] text-secondary-label">
-                Expense {fmtDate(plan.expenseDate)}
-              </p>
-            )}
           </div>
           <button
             type="button"
