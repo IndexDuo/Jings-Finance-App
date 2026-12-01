@@ -28,7 +28,7 @@ An investment advance means you recorded investing ahead of the available sugges
 
 ## Why a monthly amount is not always split in half
 
-Recurring budgets spread their yearly total across the usual number of paychecks.
+Recurring envelope budgets spread their yearly total across the usual number of paychecks.
 
 | Pay schedule | Paychecks used for the yearly share |
 | --- | --- |
@@ -41,7 +41,9 @@ For example, Groceries at $390 a month is $4,680 a year. With pay every two week
 
 Some years contain 53 weekly or 27 biweekly paydays. The app still uses the shares above for recurring budgets. Actual payday dates decide paycheck periods, funding, saving deadlines, and History.
 
-Bills with a confirmed payment cycle use actual future due dates and paydays to build their reserve. Before that cycle is established, the app uses the yearly share. It does not assume you saved bill money before starting the app.
+Before the app starts tracking a bill by due date, it uses the yearly share. If you’re paid every two weeks, a $20 monthly subscription works out to about $9.23 per paycheck ($20 × 12 ÷ 26).
+
+Once the app tracks the bill cycle, it divides the amount still needed across the paydays remaining before the bill is due. If two paychecks fall in the cycle, each covers $10. If three fall in the cycle, they cover $6.67, $6.67, and $6.66. A payday on the due date counts toward the next bill cycle.
 
 ## Your first paycheck and later changes
 

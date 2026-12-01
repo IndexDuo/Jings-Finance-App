@@ -73,6 +73,8 @@ You can skip them during setup and add them later in Settings.
 
 Once money has been spent, paid, assigned, funded, or invested, changes start next paycheck. Pay and schedule edits also start on a future payday.
 
+If your car insurance premium changes at renewal, enter the new six-month amount in Settings. The app keeps what you’ve already set aside and spreads the remaining cost across the paychecks before the bill is due. To correct what you paid for a single bill, edit that payment in Log.
+
 Logged an ordinary expense or income by mistake? Delete it in Log and return to Settings. This paycheck becomes available if no other activity protects it. Deleting an entry does not undo separate payments, funding, or investment records. Notes alone do not lock the budget.
 
 Password reset and sign-out are on the main Settings page. The demo has **Start fresh demo** instead.

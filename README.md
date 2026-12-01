@@ -47,7 +47,9 @@ I’m sharing it in case someone with a similar mindset or situation finds it us
 
 A paycheck has several jobs before the next one arrives: bills, groceries, gasoline, fun money, saving, and any expenses that still need funding. Paycheck puts those commitments into a breakdown before showing the investment remainder.
 
-For example, spreading a $900 rent payment across two eligible paychecks means reserving $450 from each. The app uses your pay schedule and bill cycle to calculate the reserve. After accounting for bills, envelopes, recovery and payoff commitments, and scheduled saving, it shows what remains available to invest. If the paycheck cannot cover the plan, it shows a shortfall.
+Suppose your monthly rent is $900. Once the app tracks your rent cycle, it counts the paychecks that fall before your next rent payment is due. With two paychecks in that cycle, it sets aside $450 from each. With three, it sets aside $300 from each.
+
+After accounting for bills, envelopes, recovery and payoff commitments, and scheduled saving, it shows what remains available to invest. If the paycheck cannot cover the plan, it shows a shortfall.
 
 ### Saving for something coming up
 
