@@ -50,6 +50,7 @@ export interface PendingAllocationGoal {
     colorKey: string | null;
     targetCents: number;
     totalFundedCents: number;
+    remainingCents: number;
     isPaused: boolean;
 }
 

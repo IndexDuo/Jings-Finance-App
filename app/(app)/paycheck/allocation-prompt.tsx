@@ -10,6 +10,7 @@ import {
     recordAllocations,
     updateAllocations,
 } from "@/features/allocations/actions";
+import { allocationTopUpCents } from "@/features/allocations/lib/top-up";
 import type { PendingAllocation } from "./paycheck-dashboard";
 import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -38,6 +39,7 @@ interface Slot {
     label: string;
     meta?: string;
     fullyFunded?: boolean;
+    topUpLimitCents?: number;
     targetKind: "recovery" | "goal" | "envelope" | "piggy" | "investment";
     goalId: string | null;
     envelopeId: string | null;
@@ -157,7 +159,7 @@ function AllocationForm({
         [baseInvestmentCents],
     );
 
-    // Initial slots: investment gets the full amount by default; user redirects.
+    // Restore saved destination totals when editing an earlier allocation.
     const initialSlots: Slot[] = useMemo(() => {
         const existing = new Map<string, number>();
         for (const e of pending.existingAllocations ?? []) {
@@ -169,12 +171,13 @@ function AllocationForm({
                       : e.targetKind === "envelope"
                         ? `envelope:${e.envelopeId}`
                         : e.targetKind;
-            existing.set(key, e.amountCents);
+            existing.set(key, (existing.get(key) ?? 0) + e.amountCents);
         }
         const recoverySlots: Slot[] = pending.recoveries.map((recovery) => ({
             key: `recovery:${recovery.id}`,
             label: recovery.name,
             fullyFunded: recovery.remainingCents === 0,
+            topUpLimitCents: recovery.remainingCents + (existing.get(`recovery:${recovery.id}`) ?? 0),
             meta: `${fmt(recovery.fundedCents)} funded, ${fmt(recovery.remainingCents)} left`,
             targetKind: "recovery",
             goalId: null,
@@ -185,7 +188,10 @@ function AllocationForm({
         const goalSlots: Slot[] = pending.goals.map((g) => ({
             key: `goal:${g.id}`,
             label: `${g.emoji ? g.emoji + " " : ""}${g.name}`,
-            fullyFunded: g.totalFundedCents >= g.targetCents,
+            fullyFunded: g.remainingCents === 0,
+            topUpLimitCents: g.targetCents > 0
+                ? g.remainingCents + (existing.get(`goal:${g.id}`) ?? 0)
+                : undefined,
             meta: `${fmt(g.totalFundedCents)} of ${fmt(g.targetCents)} funded${g.isPaused ? ", paused" : ""}`,
             targetKind: "goal",
             goalId: g.id,
@@ -259,9 +265,6 @@ function AllocationForm({
         );
         setError(null);
     }
-    function applyRemaining(slot: Slot) {
-        setSlotAmount(slot.key, slot.amountCents + Math.max(0, remaining));
-    }
     function beginAmount(slot: Slot) {
         setSelectedKey(slot.key);
         setEditingKey(slot.key);
@@ -277,7 +280,13 @@ function AllocationForm({
             setError("Enter a valid amount of $0 or more.");
             return;
         }
-        if (editingKey) setSlotAmount(editingKey, draftAmount);
+        const slot = slots.find((item) => item.key === editingKey);
+        if (!slot) return;
+        if (slot.targetKind === "recovery" && draftAmount > (slot.topUpLimitCents ?? 0)) {
+            setError(`Enter ${fmt(slot.topUpLimitCents ?? 0)} or less.`);
+            return;
+        }
+        setSlotAmount(slot.key, draftAmount);
         setEditingKey(null);
     }
     const groups = [
@@ -449,6 +458,7 @@ function AllocationForm({
                                                 selectedKey === slot.key;
                                             const editing =
                                                 editingKey === slot.key;
+                                            const topUp = allocationTopUpCents(remaining, slot.amountCents, slot.topUpLimitCents);
                                             return (
                                                 <div
                                                     key={slot.key}
@@ -633,22 +643,17 @@ function AllocationForm({
                                                                 </>
                                                             ) : (
                                                                 <>
-                                                                    {remaining >
-                                                                        0 && (
+                                                                    {topUp > 0 && (
                                                                         <button
                                                                             type="button"
                                                                             onClick={() =>
-                                                                                applyRemaining(
-                                                                                    slot,
-                                                                                )
+                                                                                setSlotAmount(slot.key, slot.amountCents + topUp)
                                                                             }
                                                                             className="min-h-11 w-full rounded-button bg-system-blue px-3 py-2 text-[13px] font-medium text-white"
                                                                         >
-                                                                            Use
-                                                                            remaining{" "}
-                                                                            {fmt(
-                                                                                remaining,
-                                                                            )}
+                                                                            {slot.topUpLimitCents === undefined
+                                                                                ? `Use remaining ${fmt(topUp)}`
+                                                                                : `Use ${fmt(topUp)}`}
                                                                         </button>
                                                                     )}
                                                                     <div className="flex gap-2">

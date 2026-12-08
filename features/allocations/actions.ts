@@ -511,7 +511,9 @@ export async function updateAllocations(input: unknown): Promise<MutateResult> {
             const [fresh] = await tx.select().from(schema.creditCardCommitments).where(and(
                 eq(schema.creditCardCommitments.userId, userId), eq(schema.creditCardCommitments.id, commitmentId),
             )).for("update");
-            if (!fresh || fresh.fundedCents !== updateRecoveryById.get(commitmentId)?.fundedCents)
+            const previous = updateRecoveryById.get(commitmentId);
+            if (!fresh || !previous || fresh.fundedCents !== previous.fundedCents ||
+                fresh.originalCents !== previous.originalCents)
                 throw new PublicActionError("Purchase funding changed. Close this sheet and review it again.");
         }
         const [freshSettings] = await tx.select().from(schema.settings).where(eq(schema.settings.userId, userId));

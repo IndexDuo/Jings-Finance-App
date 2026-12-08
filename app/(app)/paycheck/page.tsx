@@ -53,6 +53,7 @@ export default async function PaycheckPage() {
     const allocationGoals = goalRows.map(goal => ({
         id: goal.id, name: goal.name, emoji: goal.emoji, colorKey: goal.colorKey,
         targetCents: goal.targetCents, totalFundedCents: goal.fundingSummary.totalFundedCents,
+        remainingCents: goal.fundingSummary.totalRemainingCents,
         isPaused: goal.isPaused,
     }));
     let allocationEditor: PaycheckPageData["allocationEditor"] = null;
