@@ -26,7 +26,7 @@ export function ProjectList({ userId, plans, showList }: { userId: string; plans
   function rows(section: string) {
     return projects.filter(p => status(p) === section).map(p => <Link key={p.id} href={`/projects/${p.id}`} className="flex min-h-20 items-center gap-4 border-b border-black/5 px-5 py-4 last:border-0">
       <span className="flex size-11 items-center justify-center rounded-xl bg-secondary-system-bg text-2xl" aria-hidden>{p.emoji || <FolderOpen size={22} />}</span>
-      <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{p.name}</span><span className="mt-1 block text-sm text-secondary-label">{section === "Awaiting funding" ? `${money(p.remainingCents)} still to cover` : p.archived ? `${money(p.spentCents)} spent` : `${money(p.availableCents)} available`}</span></span>
+      <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{p.name}</span><span className="mt-1 block text-sm text-secondary-label">{section === "Awaiting funding" ? `${money(p.remainingCents)} still to cover` : p.archived ? `${money(p.spentCents)} spent` : `${money(p.spendableCents)} available`}</span></span>
       <ChevronRight size={18} className="text-secondary-label" aria-hidden />
     </Link>);
   }

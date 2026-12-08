@@ -103,6 +103,18 @@ it("previews legacy and managed completion from canonical records without writin
   expect(await loadPlanCompletionPreview(state.user, goalId)).toMatchObject({ status: "ready", spentCents: 13000, releaseCents: 3000, legacyReservedCents: 12000 });
 });
 
+it("displays only funded spending power after reserving legacy purchases", async () => {
+  await db.transaction(async tx => {
+    await tx.insert(schema.goalFundingEvents).values({ userId: state.user, goalId, kind: "manual", amountCents: -1000 });
+    await tx.execute(sql`UPDATE goals SET current_cents=15000, target_cents=20000`);
+  });
+  await organizeProject({ kind: "add", goalId });
+  const [project] = await loadProjects(state.user);
+  expect(project).toMatchObject({ spentCents: 12000, targetCents: 20000, availableCents: 8000, spendableCents: 3000 });
+  expect(await loadPlanCompletionPreview(state.user, goalId)).toMatchObject({ status: "ready", releaseCents: 3000 });
+  expect((await db.select().from(schema.goals))[0].currentCents).toBe(15000);
+});
+
 it("retries a purchase without a duplicate transaction or savings debit", async () => {
   await organizeProject({ kind: "add", goalId });
   const input = { requestId: crypto.randomUUID(), date: "2031-09-02", category: "variable", amountCents: -1000, goalId, projectEntry: true, paymentMethod: "credit", note: "Retry purchase" };

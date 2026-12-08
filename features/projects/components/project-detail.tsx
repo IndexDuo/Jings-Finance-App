@@ -92,7 +92,7 @@ export function ProjectDetail({ userId, project: p, today }: { userId: string; p
     <header className="mb-5 flex items-center justify-between gap-3"><h1 className="text-[28px] font-semibold"><span aria-hidden>{p.emoji ? `${p.emoji} ` : ""}</span>{p.name}</h1>{!p.archived && <button aria-label="Edit project" className="flex size-11 shrink-0 items-center justify-center text-system-blue" onClick={() => { setName(p.name); setBudget(p.targetCents); setDate(p.targetDate); open("edit"); }}><Pencil size={21} /></button>}</header>
     <section className={`${card} p-5`} aria-label="Project summary">
       <div className="flex items-center justify-between"><h2 className="text-sm text-secondary-label">Available to spend</h2><button aria-label="Funding details" className="-my-2 -mr-2 flex size-10 items-center justify-center text-system-blue" onClick={() => open("funding")}><Info size={18} /></button></div>
-      <p className="mt-1 text-[34px] font-semibold tracking-tight tabular-nums">{money(p.availableCents)}</p>
+      <p className="mt-1 text-[34px] font-semibold tracking-tight tabular-nums">{money(p.spendableCents)}</p>
       <dl className="mt-5 grid grid-cols-2"><div className="border-r border-black/10"><dd className="text-lg font-semibold tabular-nums">{money(p.spentCents)}</dd><dt className="text-sm text-secondary-label">Spent</dt></div><div className="pl-5"><dd className="text-lg font-semibold tabular-nums">{money(p.targetCents)}</dd><dt className="text-sm text-secondary-label">Budget</dt></div></dl>
       <progress aria-label="Spent toward budget" max={Math.max(p.targetCents, p.spentCents, 1)} value={p.spentCents} className="mt-4 block h-2 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-secondary-system-bg [&::-webkit-progress-value]:bg-system-blue [&::-moz-progress-bar]:bg-system-blue" />
     </section>
@@ -156,7 +156,7 @@ export function ProjectDetail({ userId, project: p, today }: { userId: string; p
         </p>}
         <button disabled={pending || selected.length === 0} className={primary} onClick={movePurchases}>{pending ? "Moving…" : "Move purchases"}</button>
       </div>}
-      {sheet === "funding" && <dl className="space-y-4 py-2">{[["Funded toward plan", p.fundedCents], ["Still to fund", p.remainingCents], ["Available to spend", p.availableCents]].map(([label, amount]) => <div key={label} className="flex justify-between gap-3"><dt className="text-secondary-label">{label}</dt><dd className="font-medium tabular-nums">{money(Number(amount))}</dd></div>)}</dl>}
+      {sheet === "funding" && <dl className="space-y-4 py-2">{[["Funded toward plan", p.fundedCents], ["Still to fund", p.remainingCents], ["Available to spend", p.spendableCents]].map(([label, amount]) => <div key={label} className="flex justify-between gap-3"><dt className="text-secondary-label">{label}</dt><dd className="font-medium tabular-nums">{money(Number(amount))}</dd></div>)}</dl>}
     </BottomSheet>
   </main>;
 }
