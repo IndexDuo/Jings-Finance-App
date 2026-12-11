@@ -40,7 +40,7 @@ DECLARE
   t text;
   -- Children precede parents. Foreign keys stay enabled throughout deletion.
   tables text[] := ARRAY[
-    'paycheck_allocations', 'plan_completions', 'bill_settlements',
+    'paycheck_allocations', 'paychecks', 'plan_completions', 'bill_settlements',
     'fixed_expense_payment_events', 'fixed_expense_payments',
     'bill_funding_events', 'bill_funding_policies', 'bill_funding_paychecks',
     'credit_card_funding_events', 'credit_card_commitments',

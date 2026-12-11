@@ -481,6 +481,22 @@ export const goalFundingEvents = pgTable("goal_funding_events", {
         .defaultNow(),
 }, (table) => [pgPolicy("goal_funding_events_owner_read", { for: "select", to: "authenticated", using: sql`(select auth.uid()) = ${table.userId}` })]).enableRLS();
 
+// Recorded salary is separate from extra income waiting to be assigned.
+export const paychecks = pgTable("paychecks", {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+        .notNull()
+        .references(() => users.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    source: text("source").notNull(),
+    isPosted: boolean("is_posted").notNull().default(false),
+}, table => [
+    uniqueIndex("paychecks_scheduled_owner_date").on(table.userId, table.date)
+        .where(sql`${table.source} = 'scheduled'`),
+    check("paychecks_nonnegative_amount", sql`${table.amountCents} >= 0`),
+]).enableRLS();
+
 // What was actually transferred to investments for a paycheck period. The
 // waterfall remains a recommendation; this ledger prevents the UI from
 // silently treating that recommendation as money the user already moved.

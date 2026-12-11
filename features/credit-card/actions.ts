@@ -193,9 +193,10 @@ export async function syncCreditCardFunding(): Promise<SyncResult> {
         0,
       );
 
+    const paycheckCents = configuration.paycheckAmount(payDateIso);
     let availableCents = Math.max(
       0,
-      periodConfiguration.settings.takeHomeCents -
+      paycheckCents -
         fixedCommitmentCents -
         envelopeCommitmentCents -
         unplannedCashCents -
@@ -216,7 +217,9 @@ export async function syncCreditCardFunding(): Promise<SyncResult> {
 
       const inserted = await db.transaction(async (tx) => {
         await lockAllocationOwner(tx, userId);
-        if (!await financialConfigurationMatches(userId, configuration.versions, tx)) return false;
+        if (!await financialConfigurationMatches(userId, configuration.versions, tx, {
+          date: payDateIso, amountCents: paycheckCents, scheduledCents: periodConfiguration.settings.takeHomeCents,
+        })) return false;
         const [event] = await tx
           .insert(schema.creditCardFundingEvents)
           .values({

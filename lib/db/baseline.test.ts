@@ -14,10 +14,17 @@ beforeAll(async () => {
     INSERT INTO envelopes(id,user_id,name,period_amount_cents,period,category,rollover_behavior) VALUES ('20000000-0000-4000-8000-000000000001','${stranger}','Fictional envelope',10000,'monthly','variable','reset');`);
 },30000);
 afterAll(() => pg.close());
-it("protects all 25 application tables with owner-only read policies", async () => {
-  expect(tables).toHaveLength(25);
+it("protects application tables with owner-only reads or server-only access", async () => {
+  expect(tables).toHaveLength(26);
+  expect(tables).toContain("paychecks");
+  expect((await pg.query("SELECT relrowsecurity FROM pg_class WHERE oid = 'public.paychecks'::regclass")).rows)
+    .toEqual([{ relrowsecurity: true }]);
   const policies = (await pg.query<{tablename:string;qual:string;cmd:string}>("SELECT tablename,qual,cmd FROM pg_policies WHERE schemaname='public'")).rows;
   for (const table of tables) {
+    if (table === "paychecks") {
+      expect(policies.filter(policy => policy.tablename === table)).toHaveLength(0);
+      continue;
+    }
     expect(policies.filter(policy => policy.tablename === table)).toHaveLength(1);
     expect(policies.find(policy => policy.tablename === table)).toMatchObject({cmd:"SELECT"});
     expect(policies.find(policy => policy.tablename === table)!.qual).toContain("auth.uid()");
@@ -25,8 +32,9 @@ it("protects all 25 application tables with owner-only read policies", async () 
   await pg.exec(`SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub','${owner}',false);`);
   try {
     for (const table of tables) {
-      const rows = (await pg.query<Record<string,unknown>>(`SELECT * FROM "${table}"`)).rows;
-      expect(rows.every(row => (table === "users" ? row.id : row.user_id) === owner)).toBe(true);
+      const read = pg.query<Record<string,unknown>>(`SELECT * FROM "${table}"`);
+      if (table === "paychecks") await expect(read).rejects.toThrow(/permission denied/);
+      else expect((await read).rows.every(row => (table === "users" ? row.id : row.user_id) === owner)).toBe(true);
       for (const query of [`INSERT INTO "${table}" DEFAULT VALUES`, `DELETE FROM "${table}"`, `UPDATE "${table}" SET ${table === "users" ? "email=email" : "user_id=user_id"}`])
         await expect(pg.exec(query)).rejects.toThrow(/permission denied/);
     }

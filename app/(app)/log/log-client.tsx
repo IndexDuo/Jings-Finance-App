@@ -4,6 +4,7 @@ import { todayInUserTz } from "@/lib/dates";
 import type { PaySchedule } from "@/lib/pay-schedule";
 import { useUserTimezone } from "@/components/ui/user-timezone";
 
+import { updateScheduledPaycheck } from "@/features/paycheck/scheduled-paycheck-actions";
 import { selectedBillOccurrence } from "@/features/fixed-expenses/lib/selected-occurrence";
 import { summarizeTransactions } from "@/features/log/lib/transaction-summary";
 
@@ -77,6 +78,7 @@ export interface LogTransaction {
     date: string;
     amountCents: number;
     category: TransactionCategory;
+    isPaycheck?: boolean;
     envelopeId: string | null;
     fixedExpenseId: string | null;
     fixedExpenseDueDate: string | null;
@@ -305,7 +307,7 @@ export function LogClient({
     // Consecutive-day logging streak. Grace day: if today is empty but yesterday logged,
     // streak still counts — we start the walk from the most recent active day.
     const streakDays = useMemo(() => {
-        const dateSet = new Set(transactions.map((t) => t.date));
+        const dateSet = new Set(transactions.filter((t) => !t.isPaycheck).map((t) => t.date));
         if (dateSet.size === 0) return 0;
         const startKey = dateSet.has(todayIsoLocal)
             ? todayIsoLocal
@@ -1175,7 +1177,7 @@ function TxRow({
             >
                 <Pencil className="w-4 h-4" aria-hidden />
             </button>
-            <button
+            {!tx.isPaycheck && <button
                 type="button"
                 onClick={onDelete}
                 disabled={pending}
@@ -1183,7 +1185,7 @@ function TxRow({
                 className="w-8 h-8 shrink-0 rounded-pill flex items-center justify-center text-tertiary-label hover:text-system-red disabled:opacity-40"
             >
                 <Trash2 className="w-4 h-4" aria-hidden />
-            </button>
+            </button>}
         </li>
     );
 }
@@ -1329,6 +1331,7 @@ export function AddTransactionForm({
     const isExpense = canHaveEnvelope || category === "fixed";
     const isNote = category === "note";
     const isEditing = existing !== null;
+    const isPaycheck = existing?.isPaycheck === true;
     const isLinkedBill = Boolean(existing?.fixedExpenseId);
     const selectedFixedExpense = fixedExpenses.find(
         (expense) => expense.id === fixedExpenseId,
@@ -1344,7 +1347,7 @@ export function AddTransactionForm({
         let signed: number;
         if (isNote) {
             signed = 0;
-        } else if (amountCents == null || amountCents <= 0) {
+        } else if (amountCents == null || amountCents < 0 || (!isPaycheck && amountCents === 0)) {
             setError("Amount required");
             return;
         } else {
@@ -1405,7 +1408,9 @@ export function AddTransactionForm({
         };
 
         startTransition(async () => {
-            const res = saveTransaction ? await saveTransaction(payload) : isEditing
+            const res = isPaycheck
+                ? await updateScheduledPaycheck({ id: existing.id, amountCents: signed })
+                : saveTransaction ? await saveTransaction(payload) : isEditing
                 ? await updateTransaction({ id: existing.id, ...payload })
                 : await addTransaction(payload);
             if (!res.ok) {
@@ -1433,7 +1438,7 @@ export function AddTransactionForm({
                     <button
                         key={c}
                         type="button"
-                        disabled={isLinkedBill && c !== "fixed"}
+                        disabled={(isLinkedBill && c !== "fixed") || (isPaycheck && c !== "income")}
                         onClick={() => chooseCategory(c)}
                         className={
                             category === c
@@ -1590,7 +1595,7 @@ export function AddTransactionForm({
                 </div>
             )}
 
-            <div>
+            {!isPaycheck && <div>
                 <label className="mb-1 block text-[13px] font-medium text-secondary-label">
                     {isNote
                         ? "Note"
@@ -1619,7 +1624,7 @@ export function AddTransactionForm({
                     }
                     className="h-12 w-full rounded-button bg-secondary-system-bg px-4 text-[17px] text-label outline-none placeholder:text-tertiary-label"
                 />
-            </div>
+            </div>}
 
             {isExpense && goals.length > 0 && !showPlanPicker && (
                 <button

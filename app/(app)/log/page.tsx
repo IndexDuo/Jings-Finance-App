@@ -1,5 +1,4 @@
-import { getUserToday } from "@/lib/user-timezone";
-import { loadFinancialConfiguration } from "@/features/financial-settings/server";
+import { syncScheduledPaychecks } from "@/features/paycheck/scheduled-paychecks";
 import { and, eq, isNull } from "drizzle-orm";
 import { addDays, format } from "date-fns";
 import { redirect } from "next/navigation";
@@ -32,9 +31,7 @@ export default async function LogPage() {
     if (!user) redirect("/login");
 
     const userId = user.id;
-    const today = (await getUserToday(userId));
-
-    const configuration = await loadFinancialConfiguration(userId);
+    const { today, configuration, paychecks: postedPaychecks } = await syncScheduledPaychecks(userId);
     const { settings: settingsRow, fixedExpenses: fixedRows, envelopes: configuredEnvelopes } = configuration.at(format(today, "yyyy-MM-dd"));
     const envelopeRows = configuredEnvelopes.filter(e => !e.archivedAt || e.archivedAt > today);
     const [txRows, cardRows, activeGoalRows, financialSnapshot] = await Promise.all([
@@ -142,6 +139,25 @@ export default async function LogPage() {
         note: r.note,
     }));
 
+    transactions.push(...postedPaychecks.map((paycheck): LogTransaction => ({
+        id: paycheck.id,
+        date: paycheck.date,
+        amountCents: paycheck.amountCents,
+        category: "income",
+        isPaycheck: true,
+        envelopeId: null,
+        fixedExpenseId: null,
+        fixedExpenseDueDate: null,
+        paymentMethod: "cash",
+        fundingStatus: "covered",
+        goalId: null,
+        creditPlanType: "card-payoff",
+        recoveryTarget: "checking",
+        recoveryTargetLabel: null,
+        creditCardDueDate: null,
+        note: "Paycheck",
+    })));
+
     const fixedExpenseOption = (r: (typeof fixedRows)[number], date: Date): LogFixedExpense => {
         const frequency = r.frequency as LogFixedExpense["frequency"];
         const schedule = resolveFixedExpenseSchedule(
@@ -173,7 +189,7 @@ export default async function LogPage() {
     );
     const allowance = summarizeAllowance(financialSnapshot, txRows, currentPaycheckStartIso);
 
-    const dates = new Set(txRows.map(r => r.date));
+    const dates = new Set(transactions.map(r => r.date));
     for (let offset = -WINDOW_DAYS; offset <= WINDOW_DAYS; offset++) dates.add(format(addDays(today, offset), "yyyy-MM-dd"));
     const datedConfiguration = Object.fromEntries([...dates].map(date => {
         const resolved = configuration.at(date);

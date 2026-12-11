@@ -80,6 +80,14 @@ original records and their money moves.
 To enable corrections to confirmed bill amounts on an existing installation,
 apply `lib/db/migrations/0003_bill_payment_corrections.sql` once before upgrading the app.
 
+To enable automatic paycheck logging on an existing installation, apply
+`lib/db/migrations/0004_scheduled_paycheck_log.sql` before deploying. This creates
+the paycheck log. The app fills it in as you open Log or Paycheck.
+
+If you already host a separate demo, apply `0004_scheduled_paycheck_log.sql` and
+rerun `scripts/demo/expiry.sql` in the same database transaction. This lets demo
+reset and expiry remove the new paycheck records along with the rest of each copy.
+
 In Supabase **Authentication → URL Configuration**, set:
 
 - **Site URL:** `http://localhost:3000`

@@ -25,6 +25,8 @@ beforeAll(async () => {
     INSERT INTO public.users(id,email) SELECT id,id::text || '@example.invalid' FROM auth.users;
     INSERT INTO public.settings(user_id,take_home_cents,pay_anchor_date)
       SELECT id,100000,'2026-10-01' FROM auth.users;
+    INSERT INTO public.paychecks(user_id,date,amount_cents,source,is_posted)
+      SELECT id,'2026-10-01',100000,'scheduled',true FROM auth.users;
     INSERT INTO public.goals(user_id,name,target_cents,target_date,current_cents,storage_type)
       SELECT id,'Example plan',10000,'2026-12-01',0,'project' FROM auth.users;`);
   tables = (await pg.query<{tablename:string}>("SELECT tablename FROM pg_tables WHERE schemaname='public'")).rows.map(r => r.tablename);
@@ -39,6 +41,7 @@ it("keeps an expired JWT from reading rows before physical deletion", async () =
     await expect(pg.exec(`SELECT finance_private.erase_demo_users(ARRAY['${fresh}'::uuid])`)).rejects.toThrow(/permission denied/);
     await pg.exec(`SELECT set_config('request.jwt.claim.sub','${fresh}',false);`);
     expect((await pg.query("SELECT * FROM public.settings")).rows).toHaveLength(1);
+    await expect(pg.exec("SELECT * FROM public.paychecks")).rejects.toThrow(/permission denied/);
   } finally { await pg.exec("RESET ROLE; SELECT set_config('request.jwt.claim.sub','',false);"); }
 });
 it("deletes expired identities, sessions, records and audit history; preserves fresh and permanent users", async () => {
@@ -51,6 +54,7 @@ it("deletes expired identities, sessions, records and audit history; preserves f
   expect((await pg.query("SELECT * FROM auth.users")).rows).toHaveLength(2);
   expect((await pg.query("SELECT * FROM auth.sessions")).rows).toHaveLength(2);
   expect((await pg.query("SELECT * FROM public.settings")).rows).toHaveLength(2);
+  expect((await pg.query("SELECT * FROM public.paychecks")).rows).toHaveLength(2);
   expect((await pg.query("SELECT * FROM public.financial_record_history")).rows.length).toBeGreaterThan(0);
   expect((await pg.query("SELECT * FROM pg_trigger WHERE NOT tgisinternal AND tgenabled<>'O'")).rows).toHaveLength(0);
   await expect(pg.exec("DELETE FROM public.financial_record_history")).rejects.toThrow(/append-only/);

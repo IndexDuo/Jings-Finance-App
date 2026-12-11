@@ -36,6 +36,12 @@ For a bill, choose the saved bill and confirm what you paid. If you planned $900
 
 Use **Income** for extra money received and **Notes** for reminders.
 
+## Record a paycheck
+
+Open Log or Paycheck on or after payday to record your scheduled take-home pay automatically. Earlier paydays fill in using the pay settings for those dates. Upcoming paychecks appear in Log once their payday arrives in your saved timezone.
+
+Tap the pencil beside **Paycheck** in Log if your deposit differs from the scheduled amount. For the current paycheck, the app recalculates bills and envelopes, recovery, Plan saving, and investing in that order. For example, if there is already $0 available to invest and this paycheck comes in $30 lower, it can set aside $30 less toward your Plans. Editing a past paycheck updates your income history.
+
 ## Read Paycheck
 
 The breakdown accounts for bills, envelopes, earlier expenses that still need money, and Plan saving before showing what is left to invest. **More details** shows the extra rows. A shortfall means the paycheck cannot cover the plan.

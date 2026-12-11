@@ -1,3 +1,5 @@
+import { syncScheduledPaychecks } from "@/features/paycheck/scheduled-paychecks";
+import { updateScheduledPaycheck } from "@/features/paycheck/scheduled-paycheck-actions";
 import { loadPriorityPlans } from "@/features/credit-card/priority-plans";
 import { syncBillFunding, loadBillFunding } from "@/features/fixed-expenses/funding";
 import { sql } from "drizzle-orm";
@@ -49,6 +51,79 @@ beforeEach(async () => {
   await db.insert(schema.transactions).values({ id: incomeId, userId: state.user, date: "2031-03-17", amountCents: 6000, category: "income", note: "Fictional cash back" });
 });
 afterAll(async () => state.pg.close());
+
+it("backfills dated salary, posts only arrived paydays, and applies an edit exactly once", async () => {
+  expect(await completeOnboarding({ takeHomeCents: 160000, payAnchorDate: "2031-03-14",
+    payFrequency: "biweekly", chaseBufferCents: 50000, fixedExpenses: [], envelopes: [], holdings: [] }, "next")).toEqual({ ok: true });
+  state.today = "2031-04-10";
+  const first = await syncScheduledPaychecks(state.user);
+  expect(first.paychecks.map(({date, amountCents}) => [date, amountCents])).toEqual([["2031-03-28", 150000]]);
+  state.today = "2031-04-11";
+  const [a, b] = await Promise.all([syncScheduledPaychecks(state.user), syncScheduledPaychecks(state.user)]);
+  expect(a.paychecks.map(({date, amountCents}) => [date, amountCents])).toEqual([
+    ["2031-03-28", 150000], ["2031-04-11", 160000],
+  ]);
+  expect(b.paychecks.map(row => row.id)).toEqual(a.paychecks.map(row => row.id));
+
+  expect(await addTransaction({ date: state.today, amountCents: 3000, category: "income", note: "Fictional rebate" })).toEqual({ ok: true });
+  const before = await loadCurrentPaycheckSummary(state.user, state.today);
+  const record = a.paychecks.find(row => row.date === state.today)!;
+  for (const delta of [-1000, 2000]) {
+    const edit = { id: record.id, amountCents: 160000 + delta };
+    expect(await updateScheduledPaycheck(edit)).toEqual({ ok: true });
+    expect(await updateScheduledPaycheck(edit)).toEqual({ ok: true });
+    const after = await loadCurrentPaycheckSummary(state.user, state.today);
+    expect(after.income).toMatchObject({ baselineCents: 160000 + delta, extraIncomeCents: 3000 });
+    expect(after.investmentRemainingCents).toBe(before.investmentRemainingCents + delta);
+    expect(after.availableAllocation.sources.filter(row => row.kind === "income").map(row => row.amountCents).sort()).toEqual([3000, 6000]);
+    expect((await syncScheduledPaychecks(state.user)).paychecks.find(row => row.id === record.id)?.amountCents).toBe(edit.amountCents);
+  }
+  const configuration = await loadFinancialConfiguration(state.user);
+  expect(configuration.paycheckAmount("2031-03-28")).toBe(150000);
+  expect(configuration.scheduledPaycheckAmount("2031-04-11")).toBe(160000);
+  state.today = "2031-04-24";
+  expect((await syncScheduledPaychecks(state.user)).paychecks).toHaveLength(2);
+  state.today = "2031-04-25";
+  expect((await syncScheduledPaychecks(state.user)).paychecks.at(-1)).toMatchObject({ date: state.today, amountCents: 160000 });
+});
+
+it("rebalances an edited paycheck through essentials, recovery, savings, and investing", async () => {
+  await db.insert(schema.fixedExpenses).values({ userId: state.user, name: "Fictional essentials",
+    amountCents: 50000, frequency: "biweekly" });
+  const [recovery] = await db.insert(schema.creditCardCommitments).values({ userId: state.user, name: "Fictional recovery",
+    originalCents: 70000, purpose: "checking-recovery", startDate: state.today, dueDate: "2031-04-11" }).returning();
+  const [plan] = await db.insert(schema.goals).values({ userId: state.user, name: "Fictional travel",
+    targetCents: 30000, targetDate: state.today, storageType: "hysa", savingStartDate: "2031-03-27" }).returning();
+  const { paychecks: [salary] } = await syncScheduledPaychecks(state.user);
+  expect(await syncPaycheckFunding()).toMatchObject({ ok: true, changedCents: 100000 });
+
+  for (const [amountCents, fundedCents, savedCents, investCents] of [
+    [149000, 70000, 29000, 0],
+    [110000, 60000, 0, 0],
+    [121000, 70000, 1000, 0],
+    [152000, 70000, 30000, 2000],
+  ]) {
+    expect(await updateScheduledPaycheck({ id: salary.id, amountCents })).toEqual({ ok: true });
+    expect(await syncPaycheckFunding()).toMatchObject({ ok: true, changedCents: 0 });
+    expect((await db.select().from(schema.goals)).find(row => row.id === plan.id)?.currentCents).toBe(savedCents);
+    expect((await db.select().from(schema.creditCardCommitments)).find(row => row.id === recovery.id)?.fundedCents).toBe(fundedCents);
+    const summary = await loadCurrentPaycheckSummary(state.user, state.today);
+    expect(summary.waterfall.steps.find(row => row.kind === "fixed")?.amountCents).toBe(50000);
+    expect(summary.waterfall.shortfallCents).toBe(0);
+    expect(summary.investmentRemainingCents).toBe(investCents);
+    expect((await loadReconciliationReport(state.user, state.today)).mismatchCount).toBe(0);
+  }
+
+  await db.insert(schema.projectViews).values({ userId: state.user, goalId: plan.id });
+  expect(await addTransaction({ date: state.today, amountCents: -20000, category: "variable",
+    note: "Fictional tickets", goalId: plan.id, projectEntry: true })).toEqual({ ok: true });
+  expect(await updateScheduledPaycheck({ id: salary.id, amountCents: 120000 })).toEqual({ ok: true });
+  expect((await db.select().from(schema.goalSavingTransfers)).find(row => row.goalId === plan.id)?.amountCents).toBe(20000);
+  expect((await db.select().from(schema.goals)).find(row => row.id === plan.id)?.currentCents).toBe(0);
+  expect((await db.select().from(schema.creditCardCommitments)).find(row => row.id === recovery.id)?.fundedCents).toBe(50000);
+  expect((await db.select().from(schema.transactions)).find(row => row.note === "Fictional tickets")?.planFundingCents).toBe(20000);
+  expect((await loadReconciliationReport(state.user, state.today)).mismatchCount).toBe(0);
+});
 
 describe("confirmed uninvested paycheck cash", () => {
   async function record(actualCents: number) {

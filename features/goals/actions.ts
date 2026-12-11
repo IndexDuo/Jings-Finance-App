@@ -300,9 +300,10 @@ async function reconcileAutomaticGoalSavings(userId: string): Promise<number> {
         (sum, row) => sum + fixedReserveAdjustment(row),
         0,
       );
+    const paycheckCents = configuration.paycheckAmount(payDateIso);
     let availableCents = Math.max(
       0,
-      periodConfiguration.settings.takeHomeCents -
+      paycheckCents -
         fixedEssentialsCents -
         fixedActualAdjustmentCents -
         envelopeEssentialsCents -
@@ -333,7 +334,9 @@ async function reconcileAutomaticGoalSavings(userId: string): Promise<number> {
 
       const credited = await db.transaction(async (tx) => {
         await lockAllocationOwner(tx, userId);
-        if (!await financialConfigurationMatches(userId, configuration.versions, tx)) return false;
+        if (!await financialConfigurationMatches(userId, configuration.versions, tx, {
+          date: payDateIso, amountCents: paycheckCents, scheduledCents: periodConfiguration.settings.takeHomeCents,
+        })) return false;
         const [inserted] = await tx
           .insert(schema.goalSavingTransfers)
           .values({

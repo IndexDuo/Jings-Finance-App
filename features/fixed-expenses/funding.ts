@@ -59,7 +59,7 @@ export async function syncBillFunding(userId: string, asOfDate: string, connecti
     // Fixed bills retain first priority, but never create reserves above paycheck income.
     const legacy = config.fixedExpenses.filter(b => !enabled.some(p => p.fixedExpenseId === b.id))
       .reduce((sum,b) => sum + proratePerPaycheck(b.amountCents, b.frequency as Period, config.settings), 0);
-    let available = Math.max(0, config.settings.takeHomeCents - legacy);
+    let available = Math.max(0, configuration.paycheckAmount(payDate) - legacy);
     await conn.insert(schema.billFundingPaychecks).values({ userId, payDate });
     const requests: { fixedExpenseId: string; dueDate: string; expectedCents: number; requestedCents: number }[] = [];
     const nextPay = configuration.period(payDate).next;

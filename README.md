@@ -51,6 +51,8 @@ Suppose your monthly rent is $900. Once the app tracks your rent cycle, it count
 
 After accounting for bills, envelopes, recovery and payoff commitments, and scheduled saving, it shows what remains available to invest. If the paycheck cannot cover the plan, it shows a shortfall.
 
+Paychecks appear automatically in Log once their payday arrives. If you expected $2,000 and received $1,970, edit that paycheck in Log. Paycheck recalculates what the deposit can cover, starting with bills and envelopes, then recovery, Plan saving, and investing.
+
 ### Saving for something coming up
 
 Suppose you’re taking a trip in four months and still need to save $1,200 for it. Create a Plan with the amount, target date, and starting paycheck, then enable Save from paychecks. If there are eight eligible paychecks before the target, the saving pace is $150 per paycheck. The app includes that saving in the paycheck breakdown and records eligible funding when you open Paycheck or Plans.
@@ -126,7 +128,7 @@ Requirements: Node.js 24, npm, and a fresh Supabase project with email/password 
 
 For a local production build, run `npm run build` followed by `npm start`. Hosted installations need their own environment variables, HTTPS, and Auth origins. See [full installation instructions](docs/INSTALL.md), including Supabase certificate trust and email delivery for signup and password reset.
 
-Existing installations receiving application-only updates keep their database and environment configuration. Do not rerun the fresh database setup over an existing installation.
+If you already host a copy, follow the [database upgrade instructions](docs/INSTALL.md#4-install-the-database-and-open-the-app) before deploying.
 
 ## How the money is tracked
 

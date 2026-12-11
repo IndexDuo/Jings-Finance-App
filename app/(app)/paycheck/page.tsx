@@ -1,4 +1,4 @@
-import { getUserToday } from "@/lib/user-timezone";
+import { syncScheduledPaychecks } from "@/features/paycheck/scheduled-paychecks";
 import { summarizeTransactions } from "@/features/log/lib/transaction-summary";
 import { loadCurrentPaycheckSummary } from "@/features/paycheck/server";
 import { addDays, format, startOfMonth, endOfMonth } from "date-fns";
@@ -33,7 +33,7 @@ export default async function PaycheckPage() {
     if (!user) redirect("/login");
 
     const userId = user.id;
-    const today = (await getUserToday(userId));
+    const { today } = await syncScheduledPaychecks(userId);
 
     const todayIso = format(today, "yyyy-MM-dd");
     const [summary, allPriorityNameRows, monthTransactionRows] = await Promise.all([
@@ -518,7 +518,7 @@ export default async function PaycheckPage() {
         const periodEnd = addDays(parseLocalIsoDate(configuration.period(startIsoStr).next), -1);
         const endIsoStr = format(periodEnd, "yyyy-MM-dd");
         const agg = aggregateWindow(startIsoStr, endIsoStr);
-        const baseline = configuration.at(startIsoStr).settings.takeHomeCents;
+        const baseline = configuration.paycheckAmount(startIsoStr);
         paycheckHistory.push({
             kind: "paycheck",
             label: `${format(periodStart, "MMM d")} – ${format(periodEnd, "MMM d")}`,
@@ -557,9 +557,9 @@ export default async function PaycheckPage() {
         const effectiveStartIso =
             startIsoStr < trackingStartIso ? trackingStartIso : startIsoStr;
         const agg = aggregateWindow(effectiveStartIso, endIsoStr);
-        // Baseline: count paydays falling within the window × take-home.
+        // Include the recorded or scheduled take-home for each payday.
         const baseline = configuration.paydays(effectiveStartIso, endIsoStr)
-            .reduce((sum, date) => sum + configuration.at(date).settings.takeHomeCents, 0);
+            .reduce((sum, date) => sum + configuration.paycheckAmount(date), 0);
         monthHistory.push({
             kind: "month",
             label: format(stepBack, "MMMM yyyy"),
@@ -586,7 +586,7 @@ export default async function PaycheckPage() {
     const periodEnd = addDays(nextPay, -1);
     const periodEndIso = format(periodEnd, "yyyy-MM-dd");
     const pageData: PaycheckPageData = {
-        takeHomeCents: settings.takeHomeCents,
+        takeHomeCents: summary.income.baselineCents,
         nextTakeHomeCents: availableAllocation.configuration.at(format(nextPay, "yyyy-MM-dd")).settings.takeHomeCents,
         currentTotalCents: effectiveTakeHomeCents,
         extraIncomeCents: currentPeriodExtras,

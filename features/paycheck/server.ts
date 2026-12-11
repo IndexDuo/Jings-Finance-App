@@ -65,14 +65,14 @@ export async function loadPaycheckState(userId: string, asOfDate: string, conn?:
   const reinvestedCents = investmentAssignments.filter(a => a.targetKind === "investment" && a.assignedPayDate === periodStartIso)
     .reduce((sum, a) => sum + a.amountCents, 0);
   const uninvestedCents = Math.max(0, (currentTransfer?.uninvestedCents ?? 0) - reinvestedCents);
-  const income = summarizePaycheckIncome({ baselineCents: settings.takeHomeCents,
+  const income = summarizePaycheckIncome({ baselineCents: configuration.paycheckAmount(periodStartIso),
     extraIncomeCents: availableAllocation.currentIncomeCents,
     // Returning this paycheck's released cash to investing changes its purpose;
     // it is not another deposit into this paycheck.
     assignedInvestmentCents: assignedInvestments.totalCents - reinvestedCents,
     currentIncomeInvestmentCents: assignedInvestments.currentIncomeCents });
-  const waterfall = computeCurrentPaycheckWaterfall({
-    takeHomeCents: settings.takeHomeCents, extraIncomeCents: income.extraIncomeCents,
+  const waterfallInput: Parameters<typeof computeCurrentPaycheckWaterfall>[0] = {
+    takeHomeCents: income.baselineCents, extraIncomeCents: income.extraIncomeCents,
     reserveExtraIncome: true, allocatedInvestmentCents: income.assignedInvestmentCents,
     uninvestedCents,
     currentIncomeInvestmentCents: income.currentIncomeInvestmentCents,
@@ -85,13 +85,14 @@ export async function loadPaycheckState(userId: string, asOfDate: string, conn?:
     currentGoalTransferRows, currentCardFundingRows,
     investmentAdvanceCents: investmentAdvance.outstandingBeforeCents,
     investmentAdvanceApplicationLimitCents: investmentAdvance.recordedApplicationCents ?? undefined,
-  });
+  };
+  const waterfall = computeCurrentPaycheckWaterfall(waterfallInput);
   const investmentBudgetCents = Math.max(0, waterfall.investmentPoolCents - waterfall.shortfallCents + uninvestedCents);
   const investmentRemainingCents = investmentBudgetCents - investmentPaycheckSpentCents
     - (investmentAssignedCents - reinvestedCents);
   return { settings, envelopeRows, goalSummaries, cardRows, financialSnapshot,
     allowance: summarizeAllowance(financialSnapshot, periodTransactionRows, periodStartIso),
-    availableAllocation, anchor, currentPay, nextPay, periodStartIso,
+    availableAllocation, anchor, currentPay, nextPay, periodStartIso, waterfallInput,
     daysLeft: differenceInCalendarDays(nextPay, today), income, waterfall, investmentAdvance,
     investmentBudgetCents, investmentRemainingCents,
     uninvestedCents, reinvestedCents, investmentAssignedCents,

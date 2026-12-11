@@ -1,20 +1,32 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db, schema } from "@/lib/db";
 import { configurationAt, configurationPaydays, configurationPayPeriod, configurationVersions, type Configuration } from "./lib/versions";
 import { resolvePaymentSchedule } from "@/features/fixed-expenses/lib/payment-schedule";
 import type { Period } from "@/features/paycheck/lib/proration";
 
-/** Funding computed before acquiring the owner lock must not use an older budget. */
-export async function financialConfigurationMatches(userId: string, versions: readonly { sequence: number }[], conn: Pick<typeof db, "select">) {
+export const SCHEDULED_PAYCHECK_SOURCE = "scheduled";
+
+/** Funding computed before acquiring the owner lock must use the same budget. */
+export async function financialConfigurationMatches(
+  userId: string,
+  versions: readonly { sequence: number }[],
+  conn: Pick<typeof db, "select">,
+  paycheck?: { date: string; amountCents: number; scheduledCents: number },
+) {
   const rows = await conn.select().from(schema.financialSettingsRevisions)
     .where(eq(schema.financialSettingsRevisions.userId, userId));
   const key = (values: readonly { sequence: number }[]) => values.map(v => v.sequence).sort((a, b) => a - b).join(",");
-  return key(configurationVersions(rows)) === key(versions);
+  if (key(configurationVersions(rows)) !== key(versions)) return false;
+  if (!paycheck) return true;
+  const [record] = await conn.select({ amountCents: schema.paychecks.amountCents }).from(schema.paychecks)
+    .where(and(eq(schema.paychecks.userId, userId), eq(schema.paychecks.date, paycheck.date),
+      eq(schema.paychecks.source, SCHEDULED_PAYCHECK_SOURCE), eq(schema.paychecks.isPosted, true)));
+  return (record?.amountCents ?? paycheck.scheduledCents) === paycheck.amountCents;
 }
 
 export async function loadFinancialConfiguration(userId: string, conn: Pick<typeof db, "select"> = db) {
-  const [[settings], fixedExpenses, envelopes, revisions, payments, policies, billPolicies] = await Promise.all([
+  const [[settings], fixedExpenses, envelopes, revisions, payments, policies, billPolicies, paycheckRows] = await Promise.all([
     conn.select().from(schema.settings).where(eq(schema.settings.userId, userId)),
     conn.select().from(schema.fixedExpenses).where(eq(schema.fixedExpenses.userId, userId)),
     conn.select().from(schema.envelopes).where(eq(schema.envelopes.userId, userId)),
@@ -22,6 +34,8 @@ export async function loadFinancialConfiguration(userId: string, conn: Pick<type
     conn.select().from(schema.fixedExpensePayments).where(eq(schema.fixedExpensePayments.userId, userId)),
     conn.select().from(schema.envelopePolicyVersions).where(eq(schema.envelopePolicyVersions.userId, userId)),
     conn.select().from(schema.billFundingPolicies).where(eq(schema.billFundingPolicies.userId, userId)),
+    conn.select().from(schema.paychecks).where(and(eq(schema.paychecks.userId, userId),
+      eq(schema.paychecks.source, SCHEDULED_PAYCHECK_SOURCE), eq(schema.paychecks.isPosted, true))),
   ]);
   // Pages render concurrently with their layout. Match its onboarding gate
   // instead of racing the layout's redirect with a financial-data error.
@@ -58,7 +72,11 @@ export async function loadFinancialConfiguration(userId: string, conn: Pick<type
       }),
     };
   };
-  return { versions, fallback, at, openingBudgetDate,
+  const paycheckByDate = new Map(paycheckRows.map(row => [row.date, row]));
+  const scheduledPaycheckAmount = (date: string) => configurationAt(versions, fallback, date).settings.takeHomeCents;
+  return { versions, fallback, at, openingBudgetDate, paycheckRows,
+    scheduledPaycheckAmount,
+    paycheckAmount: (date: string) => paycheckByDate.get(date)?.amountCents ?? scheduledPaycheckAmount(date),
     paydays: (from: string, to: string) => configurationPaydays(versions, fallback, from, to),
     period: (date: string) => configurationPayPeriod(versions, fallback, date),
   };

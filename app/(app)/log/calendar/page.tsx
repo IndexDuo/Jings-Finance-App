@@ -1,5 +1,4 @@
-import { getUserToday } from "@/lib/user-timezone";
-import { loadFinancialConfiguration } from "@/features/financial-settings/server";
+import { syncScheduledPaychecks } from "@/features/paycheck/scheduled-paychecks";
 import { and, between, eq } from "drizzle-orm";
 import {
   addDays,
@@ -39,7 +38,7 @@ export default async function CalendarPage({
   const user = await getVerifiedUser();
   if (!user) redirect("/login");
 
-  const today = await getUserToday(user.id);
+  const { today, configuration, paychecks: postedPaychecks } = await syncScheduledPaychecks(user.id);
   const month = resolveMonth(await searchParams, today);
   const gridStart = startOfWeek(startOfMonth(month), { weekStartsOn: 1 });
   const gridEnd = endOfWeek(endOfMonth(month), { weekStartsOn: 1 });
@@ -47,9 +46,7 @@ export default async function CalendarPage({
   const from = format(gridStart, "yyyy-MM-dd");
   const to = format(gridEnd, "yyyy-MM-dd");
 
-  const [configuration, txRows] = await Promise.all([
-    loadFinancialConfiguration(user.id),
-    db
+  const txRows = await db
       .select()
       .from(schema.transactions)
       .where(
@@ -57,14 +54,13 @@ export default async function CalendarPage({
           eq(schema.transactions.userId, user.id),
           between(schema.transactions.date, from, to),
         ),
-      ),
-  ]);
+      );
 
   const paychecks = configuration.paydays(from, to);
   const paycheckSet = new Set(paychecks);
 
   const netByDay = new Map<string, { net: number; count: number }>();
-  for (const t of txRows) {
+  for (const t of [...txRows, ...postedPaychecks.filter(row => row.date >= from && row.date <= to)]) {
     const cur = netByDay.get(t.date) ?? { net: 0, count: 0 };
     cur.net += t.amountCents;
     cur.count += 1;
