@@ -6,6 +6,7 @@ import { todayInUserTz } from "@/lib/dates";
 
 import {
   Archive,
+  Check,
   ChevronDown,
   Info,
   Pencil,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 
 import {
   BottomSheet,
@@ -587,6 +588,8 @@ export function GoalsClient({
         open={piggyTransferOpen}
         onClose={() => setPiggyTransferOpen(false)}
         title="Move piggy reserve"
+        autoFocusFirstElement={false}
+        dragFromHandleOnly
       >
         <PiggyTransferForm
           balanceCents={piggyBankCents}
@@ -1554,32 +1557,37 @@ function PiggyTransferForm({
     kind: "recovery", id: plan.id, name: plan.name,
     remainingCents: plan.originalCents - plan.fundedCents,
   });
-  const sections: { label: string; options: PiggyDestination[] }[] = [
+  const sections: { label: string | null; options: PiggyDestination[] }[] = [
     { label: "Recovery", options: recoveries.filter(plan => plan.purpose === "checking-recovery").map(recoveryOption) },
     { label: "Card payoffs", options: recoveries.filter(plan => plan.purpose === "card-payoff").map(recoveryOption) },
     { label: "Plans", options: goals.map(goal => ({ kind: "goal", id: goal.id, name: goal.name, remainingCents: goal.remaining })) },
     { label: "Envelopes", options: envelopes.map(row => ({ kind: "envelope", ...row })) },
+    { label: null, options: [{ kind: "investment", id: "investment", name: "Investment" }] },
   ];
-  const investment: PiggyDestination = { kind: "investment", id: "investment", name: "Investment" };
-  const destinations = [...sections.flatMap(section => section.options), investment];
+  const destinations = sections.flatMap(section => section.options);
   const initialAmount = (destination: PiggyDestination) =>
     "remainingCents" in destination && destination.remainingCents > 0
       ? Math.min(balanceCents, destination.remainingCents)
       : balanceCents;
   const [destinationId, setDestinationId] = useState(destinations[0].id);
+  const [destinationsOpen, setDestinationsOpen] = useState(false);
   const [amountCents, setAmountCents] = useState<number | null>(() => initialAmount(destinations[0]));
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const pickerId = useId();
+  const destinationButton = useRef<HTMLButtonElement>(null);
   const destination = destinations.find(row => row.id === destinationId);
   const limitCents = destination?.kind === "recovery"
     ? Math.min(balanceCents, destination.remainingCents) : balanceCents;
 
-  function selectDestination(id: string) {
-    const selected = destinations.find(row => row.id === id);
-    if (!selected) return;
-    setDestinationId(id);
-    setAmountCents(initialAmount(selected));
-    setError(null);
+  function selectDestination(selected: PiggyDestination) {
+    if (selected.id !== destinationId) {
+      setDestinationId(selected.id);
+      setAmountCents(initialAmount(selected));
+      setError(null);
+    }
+    setDestinationsOpen(false);
+    destinationButton.current?.focus();
   }
 
   function submit() {
@@ -1617,27 +1625,57 @@ function PiggyTransferForm({
 
   return (
     <div className="space-y-4 pb-4">
-      <div>
-        <label htmlFor="piggy-destination" className="mb-1 block text-[13px] font-medium text-secondary-label">
+      <div onKeyDown={event => {
+        if (event.key !== "Escape" || !destinationsOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setDestinationsOpen(false);
+        destinationButton.current?.focus();
+      }}>
+        <p id={`${pickerId}-label`} className="mb-1 text-[13px] font-medium text-secondary-label">
           Move to
-        </label>
-        <select
-          id="piggy-destination"
-          value={destinationId}
-          onChange={event => selectDestination(event.target.value)}
+        </p>
+        <button
+          ref={destinationButton}
+          type="button"
+          aria-labelledby={`${pickerId}-label ${pickerId}-value`}
+          aria-controls={`${pickerId}-choices`}
+          aria-expanded={destinationsOpen}
+          onClick={() => setDestinationsOpen(open => !open)}
           disabled={pending}
-          className="h-12 w-full rounded-button bg-secondary-system-bg px-4 text-[17px] text-label outline-none"
+          className="flex min-h-12 w-full touch-manipulation items-center gap-3 rounded-button bg-secondary-system-bg px-4 py-2 text-left text-[17px] text-label focus-visible:outline-2 focus-visible:outline-system-blue"
         >
-          {!destination && <option value={destinationId} disabled>Choose a destination</option>}
+          <span id={`${pickerId}-value`} className="min-w-0 flex-1 break-words">
+            {destination?.name ?? "Choose a destination"}
+          </span>
+          <ChevronDown className={cn("h-4 w-4 shrink-0", destinationsOpen && "rotate-180")} aria-hidden />
+        </button>
+        <div
+          id={`${pickerId}-choices`}
+          hidden={!destinationsOpen}
+          className="mt-2 max-h-[min(15rem,35dvh)] overflow-y-auto overscroll-contain rounded-button border border-separator bg-system-bg"
+        >
           {sections.filter(section => section.options.length > 0).map(section => (
-            <optgroup key={section.label} label={section.label}>
+            <div key={section.label ?? "investment"} className="border-b border-separator last:border-b-0">
+              {section.label && (
+                <p className="px-4 pt-2 text-[13px] text-secondary-label">{section.label}</p>
+              )}
               {section.options.map(option => (
-                <option key={option.id} value={option.id}>{option.name}</option>
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={option.id === destinationId}
+                  onClick={() => selectDestination(option)}
+                  disabled={pending}
+                  className="flex min-h-11 w-full touch-manipulation items-center gap-2 px-4 py-2 text-left text-[15px] text-label hover:bg-secondary-system-bg focus-visible:bg-secondary-system-bg"
+                >
+                  <span className="min-w-0 flex-1 break-words">{option.name}</span>
+                  {option.id === destinationId && <Check className="h-4 w-4 shrink-0 text-system-blue" aria-hidden />}
+                </button>
               ))}
-            </optgroup>
+            </div>
           ))}
-          <option value={investment.id}>{investment.name}</option>
-        </select>
+        </div>
       </div>
       <div>
         <label htmlFor="piggy-amount" className="mb-1 block text-[13px] font-medium text-secondary-label">

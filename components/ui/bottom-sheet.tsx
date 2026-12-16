@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, AnimatePresence, type PanInfo } from "framer-motion";
+import { motion, AnimatePresence, useDragControls, type PanInfo } from "framer-motion";
 import { useEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { tokens } from "@/styles/tokens";
@@ -19,6 +19,7 @@ export interface BottomSheetProps {
     className?: string;
     contentClassName?: string;
     autoFocusFirstElement?: boolean;
+    dragFromHandleOnly?: boolean;
 }
 
 const DRAG_CLOSE_DISTANCE = 100;
@@ -33,9 +34,11 @@ export function BottomSheet({
     className,
     contentClassName,
     autoFocusFirstElement = true,
+    dragFromHandleOnly = false,
 }: BottomSheetProps) {
     const sheetRef = useRef<HTMLDivElement>(null);
     const restoreFocusRef = useRef<Element | null>(null);
+    const dragControls = useDragControls();
 
     useEffect(() => {
         if (!open) return;
@@ -131,12 +134,17 @@ export function BottomSheet({
                         exit={{ y: "100%" }}
                         transition={tokens.spring.stiff}
                         drag="y"
+                        dragControls={dragFromHandleOnly ? dragControls : undefined}
+                        dragListener={!dragFromHandleOnly}
                         dragDirectionLock
                         dragConstraints={{ top: 0, bottom: 0 }}
                         dragElastic={{ top: 0, bottom: 0.6 }}
                         onDragEnd={onDragEnd}
                     >
-                        <div className="flex items-center justify-center pt-2 pb-1 touch-none">
+                        <div
+                            className="flex items-center justify-center pt-2 pb-1 touch-none"
+                            onPointerDown={dragFromHandleOnly ? (event) => dragControls.start(event) : undefined}
+                        >
                             <span className="w-9 h-[5px] rounded-pill bg-tertiary-label" />
                         </div>
                         {title && (
