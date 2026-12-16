@@ -1,3 +1,5 @@
+import { isLeftoverAllocation, type AllocationOrigin } from "@/features/allocations/lib/sources";
+
 /** Read-only checks of recorded money, not a bank balance certification. */
 type Amount = { id: string; amountCents: number };
 type Funding = Amount & { kind: string };
@@ -10,8 +12,7 @@ export interface ReconciliationInput {
   envelopeFunding: (Amount & { envelopeId: string; sourcePeriodStartDate: string })[];
   savingTransfers: (Amount & { goalId: string; payDate: string })[];
   transactions: (Amount & { category: string; date: string })[];
-  allocations: (Amount & { periodStartDate: string; incomeTransactionId: string | null;
-    releasedPlanId?: string | null; releasedBillId?: string | null; investmentTransferId?: string | null;
+  allocations: (Amount & AllocationOrigin & { periodStartDate: string;
     targetKind: string; goalId: string | null; envelopeId: string | null; commitmentId: string | null })[];
   completedPeriods: { periodStartDate: string; releasedCents: number; assignedCents: number }[];
   billReleases?: { id: string; fixedExpenseId: string; dueDate: string; reservedCents: number; releasedCents: number; usedCents: number; shortfallCents: number; actualCents: number }[];
@@ -94,7 +95,7 @@ export function reconcileMoney(input: ReconciliationInput) {
   for (const period of input.completedPeriods) {
     // Unassigned money is legitimate, so only excess assignments are a mismatch.
     check(`leftover-source:${period.periodStartDate}`, `Leftovers from ${period.periodStartDate}: excess assignments`,
-      0, Math.max(0, period.assignedCents - period.releasedCents), input.allocations.filter(row => !row.incomeTransactionId && !row.releasedPlanId && !row.releasedBillId && !row.investmentTransferId && row.periodStartDate === period.periodStartDate).map(row => row.id));
+      0, Math.max(0, period.assignedCents - period.releasedCents), input.allocations.filter(row => isLeftoverAllocation(row) && row.periodStartDate === period.periodStartDate).map(row => row.id));
   }
   const periodIds = new Set(input.completedPeriods.map(row => row.periodStartDate));
   const incomeIds = new Set(input.allocations.flatMap(row => row.incomeTransactionId ? [row.incomeTransactionId] : []));
@@ -113,7 +114,7 @@ export function reconcileMoney(input: ReconciliationInput) {
       : row.targetKind === "envelope" ? envelopes.has(row.envelopeId ?? "")
       : row.targetKind === "piggy" || row.targetKind === "investment";
     if (!valid) issue("missing-destination", "An assignment has an unknown or missing destination.", [row.id]);
-    if (!row.incomeTransactionId && !row.releasedPlanId && !row.releasedBillId && !row.investmentTransferId && !periodIds.has(row.periodStartDate)) issue("unmatched-leftover-source", "An assignment's leftover period is absent from the recorded replay.", [row.id]);
+    if (isLeftoverAllocation(row) && !periodIds.has(row.periodStartDate)) issue("unmatched-leftover-source", "An assignment's leftover period is absent from the recorded replay.", [row.id]);
     if (row.releasedPlanId && !input.planReleases?.some(r => r.goalId === row.releasedPlanId)) issue("missing-plan-release", "An assignment references an unknown completed plan release.", [row.id]);
   }
   for (const release of input.planReleases ?? []) {

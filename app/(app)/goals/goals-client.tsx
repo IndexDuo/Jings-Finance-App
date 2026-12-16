@@ -43,9 +43,10 @@ import {
   confirmPriorityPlanSettled,
   reopenPriorityPlan,
   syncPaycheckFunding,
+  transferPiggyToCreditCard,
   updatePriorityPlan,
 } from "@/features/credit-card/actions";
-import { transferPiggyToGoal } from "@/features/allocations/actions";
+import { allocatePiggyReserve, transferPiggyToGoal } from "@/features/allocations/actions";
 import {
   ACCENT_KEYS,
   ACCENTS,
@@ -179,11 +180,15 @@ function PlanSheet(props: BottomSheetProps) {
 export function GoalsClient({
   goals,
   priorityPlans,
+  reserveRecoveries,
+  reserveEnvelopes,
   piggyBankCents,
   asOfDate,
 }: {
   goals: GoalRow[];
   priorityPlans: PriorityPlanRow[];
+  reserveRecoveries: PriorityPlanRow[];
+  reserveEnvelopes: { id: string; name: string }[];
   piggyBankCents: number;
   asOfDate: string;
 }) {
@@ -257,7 +262,7 @@ export function GoalsClient({
           </div>
         )}
 
-        {piggyBankCents > 0 && activeGoals.length > 0 && (
+        {piggyBankCents > 0 && (
           <GroupedCard className="overflow-hidden">
             <div className="h-1 w-full bg-system-green" aria-hidden />
             <div className="flex items-center justify-between gap-4 px-5 py-4">
@@ -266,8 +271,7 @@ export function GoalsClient({
                   Piggy bank reserve
                 </p>
                 <p className="mt-0.5 text-[13px] text-secondary-label">
-                  {fmt(piggyBankCents)} is set aside. Move any portion into a
-                  plan when it has a better job.
+                  {fmt(piggyBankCents)} available
                 </p>
               </div>
               <button
@@ -586,7 +590,9 @@ export function GoalsClient({
       >
         <PiggyTransferForm
           balanceCents={piggyBankCents}
-          goals={activeGoals}
+          goals={activeGoals.filter(goal => !goal.finished)}
+          recoveries={reserveRecoveries}
+          envelopes={reserveEnvelopes}
           onSuccess={() => {
             setPiggyTransferOpen(false);
             router.refresh();
@@ -1525,29 +1531,82 @@ function FundingForm({
     </div>
   );
 }
+type PiggyDestination =
+  | { kind: "recovery"; id: string; name: string; remainingCents: number }
+  | { kind: "goal"; id: string; name: string; remainingCents: number }
+  | { kind: "envelope"; id: string; name: string }
+  | { kind: "investment"; id: string; name: string };
+
 function PiggyTransferForm({
   balanceCents,
   goals,
+  recoveries,
+  envelopes,
   onSuccess,
 }: {
   balanceCents: number;
   goals: GoalRow[];
+  recoveries: PriorityPlanRow[];
+  envelopes: { id: string; name: string }[];
   onSuccess: () => void;
 }) {
-  const [goalId, setGoalId] = useState(goals[0]?.id ?? "");
-  const [amountCents, setAmountCents] = useState<number | null>(balanceCents);
+  const recoveryOption = (plan: PriorityPlanRow): PiggyDestination => ({
+    kind: "recovery", id: plan.id, name: plan.name,
+    remainingCents: plan.originalCents - plan.fundedCents,
+  });
+  const sections: { label: string; options: PiggyDestination[] }[] = [
+    { label: "Recovery", options: recoveries.filter(plan => plan.purpose === "checking-recovery").map(recoveryOption) },
+    { label: "Card payoffs", options: recoveries.filter(plan => plan.purpose === "card-payoff").map(recoveryOption) },
+    { label: "Plans", options: goals.map(goal => ({ kind: "goal", id: goal.id, name: goal.name, remainingCents: goal.remaining })) },
+    { label: "Envelopes", options: envelopes.map(row => ({ kind: "envelope", ...row })) },
+  ];
+  const investment: PiggyDestination = { kind: "investment", id: "investment", name: "Investment" };
+  const destinations = [...sections.flatMap(section => section.options), investment];
+  const initialAmount = (destination: PiggyDestination) =>
+    "remainingCents" in destination && destination.remainingCents > 0
+      ? Math.min(balanceCents, destination.remainingCents)
+      : balanceCents;
+  const [destinationId, setDestinationId] = useState(destinations[0].id);
+  const [amountCents, setAmountCents] = useState<number | null>(() => initialAmount(destinations[0]));
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const destination = destinations.find(row => row.id === destinationId);
+  const limitCents = destination?.kind === "recovery"
+    ? Math.min(balanceCents, destination.remainingCents) : balanceCents;
+
+  function selectDestination(id: string) {
+    const selected = destinations.find(row => row.id === id);
+    if (!selected) return;
+    setDestinationId(id);
+    setAmountCents(initialAmount(selected));
+    setError(null);
+  }
 
   function submit() {
-    setError(null);
+    if (!destination) return;
     const amount = amountCents ?? 0;
-    if (amount > balanceCents) {
-      setError("That is more than your piggy bank reserve.");
+    if (amount <= 0 || amount > limitCents) {
+      setError(`Enter an amount up to ${fmt(limitCents)}.`);
       return;
     }
+    setError(null);
+    const move = { amountCents: amount, expectedBalanceCents: balanceCents };
     startTransition(async () => {
-      const result = await transferPiggyToGoal({ goalId, amountCents: amount });
+      let result;
+      switch (destination.kind) {
+        case "recovery":
+          result = await transferPiggyToCreditCard({ ...move, commitmentId: destination.id });
+          break;
+        case "goal":
+          result = await transferPiggyToGoal({ ...move, goalId: destination.id });
+          break;
+        case "envelope":
+          result = await allocatePiggyReserve({ ...move, targetKind: "envelope", envelopeId: destination.id });
+          break;
+        case "investment":
+          result = await allocatePiggyReserve({ ...move, targetKind: "investment" });
+          break;
+      }
       if (!result.ok) {
         setError(result.error);
         return;
@@ -1558,35 +1617,46 @@ function PiggyTransferForm({
 
   return (
     <div className="space-y-4 pb-4">
-      <p className="text-[15px] text-secondary-label">
-        Move reserve money into a plan. This reduces the piggy bank and adds the
-        same amount to the plan&apos;s saved total.
-      </p>
       <div>
-        <label className="mb-1 block text-[13px] font-medium text-secondary-label">
+        <label htmlFor="piggy-destination" className="mb-1 block text-[13px] font-medium text-secondary-label">
           Move to
         </label>
         <select
-          value={goalId}
-          onChange={(event) => setGoalId(event.target.value)}
+          id="piggy-destination"
+          value={destinationId}
+          onChange={event => selectDestination(event.target.value)}
+          disabled={pending}
           className="h-12 w-full rounded-button bg-secondary-system-bg px-4 text-[17px] text-label outline-none"
         >
-          {goals.map((goal) => (
-            <option key={goal.id} value={goal.id}>
-              {goal.name}
-            </option>
+          {!destination && <option value={destinationId} disabled>Choose a destination</option>}
+          {sections.filter(section => section.options.length > 0).map(section => (
+            <optgroup key={section.label} label={section.label}>
+              {section.options.map(option => (
+                <option key={option.id} value={option.id}>{option.name}</option>
+              ))}
+            </optgroup>
           ))}
+          <option value={investment.id}>{investment.name}</option>
         </select>
       </div>
       <div>
-        <label className="mb-1 block text-[13px] font-medium text-secondary-label">
-          Amount available: {fmt(balanceCents)}
+        <label htmlFor="piggy-amount" className="mb-1 block text-[13px] font-medium text-secondary-label">
+          Amount
         </label>
         <MoneyInput
+          id="piggy-amount"
           value={amountCents}
           onChange={setAmountCents}
+          disabled={pending}
           placeholder="0.00"
         />
+        <p className="mt-2 text-[13px] text-secondary-label">
+          {fmt(balanceCents)} in Piggy reserve
+          {destination?.kind === "recovery" && ` (${fmt(destination.remainingCents)} needed)`}
+        </p>
+        {destination?.kind === "investment" && (
+          <p className="mt-1 text-[13px] text-secondary-label">Adds to this paycheck’s available investment money.</p>
+        )}
       </div>
       {error && (
         <p role="alert" className="text-[13px] text-system-red">
@@ -1596,10 +1666,10 @@ function PiggyTransferForm({
       <button
         type="button"
         onClick={submit}
-        disabled={pending || !goalId}
+        disabled={pending || !destination || !amountCents}
         className="h-12 w-full rounded-button bg-system-green text-[17px] font-medium text-white active:scale-[0.99] disabled:opacity-40"
       >
-        {pending ? "Moving?" : "Move reserve"}
+        {pending ? "Moving…" : "Move reserve"}
       </button>
     </div>
   );

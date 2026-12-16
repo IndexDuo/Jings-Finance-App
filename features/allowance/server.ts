@@ -68,6 +68,7 @@ export async function loadFinancialSnapshot(args: {
         releasedPlanId: schema.paycheckAllocations.releasedPlanId,
         releasedBillId: schema.paycheckAllocations.releasedBillId,
         investmentTransferId: schema.paycheckAllocations.investmentTransferId,
+        fromPiggy: schema.paycheckAllocations.fromPiggy,
         amountCents: schema.paycheckAllocations.amountCents,
       }).from(schema.paycheckAllocations).where(eq(schema.paycheckAllocations.userId, userId)),
     ]);

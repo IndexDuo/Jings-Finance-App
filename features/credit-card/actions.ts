@@ -18,7 +18,7 @@ import { revalidatePath } from "next/cache";
 import { proratePerPaycheck, type Period } from "@/features/paycheck/lib/proration";
 import { computeUnplannedCashCents } from "@/features/paycheck/lib/cash-adjustments";
 import { db, schema } from "@/lib/db";
-import { lockAllocationOwner } from "@/features/allocations/server";
+import { debitPiggyReserve, lockAllocationOwner } from "@/features/allocations/server";
 import { loadFinancialConfiguration, financialConfigurationMatches } from "@/features/financial-settings/server";
 import { loadFinancialSnapshot } from "@/features/allowance/server";
 import { Money } from "@/lib/money";
@@ -616,6 +616,7 @@ export async function updatePriorityPlan(
 const piggyTransferSchema = z.object({
   commitmentId: z.string().uuid(),
   amountCents: z.number().int().positive("Enter an amount greater than $0"),
+  expectedBalanceCents: z.number().int().nonnegative().optional(),
 });
 
 export async function transferPiggyToCreditCard(
@@ -631,50 +632,33 @@ export async function transferPiggyToCreditCard(
   const userId = await requireUserId();
   if (!userId) return { ok: false, error: "Not signed in" };
 
-  const { commitmentId, amountCents } = parsed.data;
+  const { commitmentId, amountCents, expectedBalanceCents } = parsed.data;
   try {
     await db.transaction(async (tx) => {
       await lockAllocationOwner(tx, userId);
-      const [[settings], [commitment]] = await Promise.all([
-        tx
-          .select({ piggyBankCents: schema.settings.piggyBankCents })
-          .from(schema.settings)
-          .where(eq(schema.settings.userId, userId))
-          .limit(1),
-        tx
-          .select({
-            originalCents: schema.creditCardCommitments.originalCents,
-            fundedCents: schema.creditCardCommitments.fundedCents,
-          })
-          .from(schema.creditCardCommitments)
-          .where(
-            and(
-              eq(schema.creditCardCommitments.id, commitmentId),
-              eq(schema.creditCardCommitments.userId, userId),
-              isNull(schema.creditCardCommitments.archivedAt),
-              isNull(schema.creditCardCommitments.completedAt),
-            ),
-          )
-          .limit(1),
-      ]);
-      if (!settings || settings.piggyBankCents < amountCents) {
-        throw new PublicActionError("That amount is not available in Piggy reserve");
-      }
-      if (!commitment) throw new PublicActionError("Unknown card payoff");
+      const [commitment] = await tx
+        .select({
+          originalCents: schema.creditCardCommitments.originalCents,
+          fundedCents: schema.creditCardCommitments.fundedCents,
+        })
+        .from(schema.creditCardCommitments)
+        .where(and(
+          eq(schema.creditCardCommitments.id, commitmentId),
+          eq(schema.creditCardCommitments.userId, userId),
+          isNull(schema.creditCardCommitments.archivedAt),
+          isNull(schema.creditCardCommitments.completedAt),
+        ))
+        .for("update");
+      if (!commitment) throw new PublicActionError("Choose an active recovery or card payoff.");
       const outstandingCents = Math.max(
         0,
         commitment.originalCents - commitment.fundedCents,
       );
       if (amountCents > outstandingCents) {
-        throw new PublicActionError("That is more than the remaining card payoff");
+        throw new PublicActionError("That is more than the amount still needed.");
       }
 
-      await tx
-        .update(schema.settings)
-        .set({
-          piggyBankCents: sql`${schema.settings.piggyBankCents} - ${amountCents}`,
-        })
-        .where(eq(schema.settings.userId, userId));
+      await debitPiggyReserve(tx, userId, amountCents, expectedBalanceCents);
       await tx.insert(schema.creditCardFundingEvents).values({
         userId,
         commitmentId,
@@ -701,6 +685,8 @@ export async function transferPiggyToCreditCard(
     };
   }
 
+  revalidatePath("/goals");
+  revalidatePath("/log");
   revalidatePath("/paycheck");
   return { ok: true };
 }

@@ -2,7 +2,8 @@ import { syncScheduledPaychecks } from "@/features/paycheck/scheduled-paychecks"
 import { summarizeTransactions } from "@/features/log/lib/transaction-summary";
 import { loadCurrentPaycheckSummary } from "@/features/paycheck/server";
 import { addDays, format, startOfMonth, endOfMonth } from "date-fns";
-import { and, between, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, between, eq, gte, sql } from "drizzle-orm";
+import { leftoverAllocationSource } from "@/features/allocations/server";
 
 import { db, schema } from "@/lib/db";
 import {
@@ -130,10 +131,7 @@ export default async function PaycheckPage() {
             .where(
                 and(
                     eq(schema.paycheckAllocations.userId, userId),
-                    isNull(schema.paycheckAllocations.incomeTransactionId),
-                    isNull(schema.paycheckAllocations.releasedPlanId),
-                    isNull(schema.paycheckAllocations.releasedBillId),
-                    isNull(schema.paycheckAllocations.investmentTransferId),
+                    leftoverAllocationSource(),
                     eq(
                         schema.paycheckAllocations.periodStartDate,
                         lastCompletedPeriodStartIso,
@@ -295,6 +293,7 @@ export default async function PaycheckPage() {
             releasedPlanId: schema.paycheckAllocations.releasedPlanId,
             releasedBillId: schema.paycheckAllocations.releasedBillId,
             investmentTransferId: schema.paycheckAllocations.investmentTransferId,
+            fromPiggy: schema.paycheckAllocations.fromPiggy,
             targetKind: schema.paycheckAllocations.targetKind,
             goalId: schema.paycheckAllocations.goalId,
             envelopeId: schema.paycheckAllocations.envelopeId,
@@ -422,7 +421,8 @@ export default async function PaycheckPage() {
                     : r.targetKind === "piggy"
                       ? "Piggy bank"
                               : "Investment";
-            const detail = r.investmentTransferId ? "From uninvested money"
+            const detail = r.fromPiggy ? "From Piggy reserve"
+                : r.investmentTransferId ? "From uninvested money"
                 : r.releasedBillId ? "From a released bill reserve"
                 : r.releasedPlanId ? "From completed plan leftovers"
                 : r.incomeTransactionId ? "From extra income" : "From unused envelope budgets";

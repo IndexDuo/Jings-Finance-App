@@ -1,5 +1,5 @@
 import { loadBillFunding } from "@/features/fixed-expenses/funding";
-import { and, between, eq, lte } from "drizzle-orm";
+import { and, between, eq, gte, isNull, lte, sql } from "drizzle-orm";
 import { addDays, format } from "date-fns";
 import { db, schema } from "@/lib/db";
 import { parseLocalIsoDate } from "@/lib/dates";
@@ -7,6 +7,7 @@ import { loadFinancialSnapshot } from "@/features/allowance/server";
 import { loadFinancialConfiguration } from "@/features/financial-settings/server";
 import { unassignedIncomeSources, type AllocationSource } from "./lib/sources";
 import { syncInvestmentCash } from "@/features/investments/cash-sync";
+import { PublicActionError } from "@/lib/action-error";
 
 export type AllocationDb = Pick<typeof db, "select" | "insert" | "update" | "execute">;
 
@@ -15,6 +16,24 @@ export type AllocationDb = Pick<typeof db, "select" | "insert" | "update" | "exe
 export async function lockAllocationOwner(tx: AllocationDb, userId: string) {
   await tx.select({ id: schema.settings.userId }).from(schema.settings)
     .where(eq(schema.settings.userId, userId)).for("update");
+}
+
+export function leftoverAllocationSource() {
+  const allocations = schema.paycheckAllocations;
+  return and(eq(allocations.fromPiggy, false), isNull(allocations.incomeTransactionId),
+    isNull(allocations.releasedPlanId), isNull(allocations.releasedBillId),
+    isNull(allocations.investmentTransferId));
+}
+
+/** Use the sheet's balance to reject a stale or repeated confirmation. */
+export async function debitPiggyReserve(tx: AllocationDb, userId: string, amountCents: number, expectedBalanceCents?: number) {
+  const { settings } = schema;
+  const [debited] = await tx.update(settings)
+    .set({ piggyBankCents: sql`${settings.piggyBankCents} - ${amountCents}` })
+    .where(and(eq(settings.userId, userId), gte(settings.piggyBankCents, amountCents),
+      expectedBalanceCents === undefined ? undefined : eq(settings.piggyBankCents, expectedBalanceCents)))
+    .returning({ balanceCents: settings.piggyBankCents });
+  if (!debited) throw new PublicActionError("Piggy reserve changed. Reopen the sheet to try again.");
 }
 
 export async function loadAllocationSources(userId: string, todayIso: string, conn?: AllocationDb): Promise<Awaited<ReturnType<typeof readAllocationSources>>> {

@@ -70,6 +70,8 @@ Suppose $375 is left. Open the money waiting to be assigned on Paycheck. You cou
 
 Extra income and released envelope leftovers also wait for you to choose where they go.
 
+To use money you already set aside in Piggy reserve, open **Plans** and choose **Move** on the reserve card. You can fund a recovery, card payoff, Plan, or envelope, or set money aside to invest this paycheck. For a recovery or card payoff, the app suggests the amount still needed, up to your Piggy balance. You can enter a smaller amount.
+
 ## Change bills and envelopes
 
 You can skip them during setup and add them later in Settings.

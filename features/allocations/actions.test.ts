@@ -18,7 +18,7 @@ vi.mock("@/lib/db", async () => {
   return { db: drizzle(state.pg, { schema }), schema };
 });
 import { db, schema } from "@/lib/db";
-import { recordAllocations, transferPiggyToGoal, updateAllocations } from "@/features/allocations/actions";
+import { allocatePiggyReserve, recordAllocations, transferPiggyToGoal, updateAllocations } from "@/features/allocations/actions";
 import { addTransaction, updateTransaction, deleteTransaction } from "@/features/log/actions";
 import { loadAllocationSources, loadAssignedInvestments } from "@/features/allocations/server";
 import { loadFinancialSnapshot } from "@/features/allowance/server";
@@ -28,7 +28,7 @@ import { loadReconciliationReport } from "@/features/reconciliation/server";
 import { loadFinancialHistory } from "@/features/reconciliation/history";
 import { completeOnboarding } from "@/features/onboarding/actions";
 import { updateGoalFunding, updateGoal, archiveGoal, permanentlyDeleteGoal, syncAutomaticGoalSavings } from "@/features/goals/actions";
-import { syncCreditCardFunding, syncPaycheckFunding } from "@/features/credit-card/actions";
+import { syncCreditCardFunding, syncPaycheckFunding, transferPiggyToCreditCard } from "@/features/credit-card/actions";
 import { reconcileUncoveredPlanPurchases } from "@/features/goals/purchase-recovery";
 import { loadFinancialConfiguration } from "@/features/financial-settings/server";
 import { confirmFixedExpensePayment } from "@/features/fixed-expenses/actions";
@@ -51,6 +51,53 @@ beforeEach(async () => {
   await db.insert(schema.transactions).values({ id: incomeId, userId: state.user, date: "2031-03-17", amountCents: 6000, category: "income", note: "Fictional cash back" });
 });
 afterAll(async () => state.pg.close());
+
+it("moves only the chosen Piggy amounts to recovery, an envelope, and investing", async () => {
+  await db.update(schema.settings).set({ piggyBankCents: 39731 });
+  const [recovery] = await db.insert(schema.creditCardCommitments).values({
+    userId: state.user, name: "Fictional recovery", originalCents: 30000, purpose: "checking-recovery",
+    startDate: "2031-04-11", dueDate: "2031-04-25",
+  }).returning();
+  await db.insert(schema.envelopes).values({
+    id: envelopeId, userId: state.user, name: "Groceries", accrualStartDate: state.today,
+    periodAmountCents: 0, period: "weekly", category: "variable", rolloverBehavior: "reset",
+  });
+  await db.insert(schema.envelopePolicyVersions).values({
+    envelopeId, userId: state.user, effectiveDate: state.today,
+    periodAmountCents: 0, period: "weekly", category: "variable", rolloverBehavior: "reset", recurrence: "recurring",
+  });
+  const recoveryMove = { commitmentId: recovery.id, expectedBalanceCents: 39731 };
+  expect(await transferPiggyToCreditCard({ ...recoveryMove, amountCents: 30001 })).toMatchObject({ ok: false });
+  expect(await transferPiggyToCreditCard({ ...recoveryMove, amountCents: 30000 })).toEqual({ ok: true });
+  expect((await db.select().from(schema.settings))[0].piggyBankCents).toBe(9731);
+  expect((await db.select().from(schema.creditCardCommitments))[0].fundedCents).toBe(30000);
+
+  const envelopeMove = { targetKind: "envelope", envelopeId, expectedBalanceCents: 9731, amountCents: 5000 };
+  expect(await allocatePiggyReserve({ ...envelopeMove, envelopeId: incomeId })).toMatchObject({ ok: false });
+  const repeated = await Promise.all([allocatePiggyReserve(envelopeMove), allocatePiggyReserve(envelopeMove)]);
+  expect(repeated.filter(result => result.ok)).toHaveLength(1);
+  expect((await loadFinancialSnapshot({ userId: state.user, asOfDate: state.today })).envelopeBalances)
+    .toContainEqual(expect.objectContaining({ id: envelopeId, availableCents: 5000 }));
+
+  const before = await loadCurrentPaycheckSummary(state.user, state.today);
+  expect(await allocatePiggyReserve({ targetKind: "investment", expectedBalanceCents: 4731, amountCents: 4000 }))
+    .toEqual({ ok: true });
+  const after = await loadCurrentPaycheckSummary(state.user, state.today);
+  expect(after.investmentRemainingCents).toBe(before.investmentRemainingCents + 4000);
+  expect((await db.select().from(schema.settings))[0].piggyBankCents).toBe(731);
+  expect(await db.select().from(schema.investmentTransfers)).toHaveLength(0);
+  expect((await db.select().from(schema.paycheckAllocations)).map(row => ({
+    target: row.targetKind, fromPiggy: row.fromPiggy, amountCents: row.amountCents,
+  }))).toEqual([
+    { target: "envelope", fromPiggy: true, amountCents: 5000 },
+    { target: "investment", fromPiggy: true, amountCents: 4000 },
+  ]);
+  expect((await loadReconciliationReport(state.user, state.today)).mismatchCount).toBe(0);
+  state.today = "2031-04-11";
+  const next = await loadAllocationSources(state.user, state.today);
+  expect(next.leftoverDeficitCents).toBe(0);
+  expect(next.financialSnapshot.completedPeriods.find(row => row.periodStartDate === "2031-03-28")?.assignedCents).toBe(0);
+});
 
 it("backfills dated salary, posts only arrived paydays, and applies an edit exactly once", async () => {
   expect(await completeOnboarding({ takeHomeCents: 160000, payAnchorDate: "2031-03-14",

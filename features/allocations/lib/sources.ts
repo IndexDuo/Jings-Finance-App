@@ -14,6 +14,19 @@ export interface AllocationSource {
   amountCents: number;
 }
 
+export type AllocationOrigin = {
+  fromPiggy?: boolean;
+  incomeTransactionId: string | null;
+  releasedPlanId?: string | null;
+  releasedBillId?: string | null;
+  investmentTransferId?: string | null;
+};
+
+export function isLeftoverAllocation(row: AllocationOrigin): boolean {
+  return !row.fromPiggy && !row.incomeTransactionId && !row.releasedPlanId
+    && !row.releasedBillId && !row.investmentTransferId;
+}
+
 export function unassignedIncomeSources(args: {
   income: readonly { id: string; date: string; amountCents: number; note: string | null }[];
   allocations: readonly { incomeTransactionId: string | null; amountCents: number }[];

@@ -15,8 +15,8 @@ import { calendarDateSchema } from "@/lib/date-schema";
 import { db, schema } from "@/lib/db";
 import { getAppAuthUser } from "@/lib/supabase/app-user";
 import { todayInUserTz } from "@/lib/dates";
-import { loadAllocationSources, lockAllocationOwner } from "./server";
-import { preserveInvestmentAllocation } from "@/features/investments/cash-sync";
+import { debitPiggyReserve, leftoverAllocationSource, loadAllocationSources, lockAllocationOwner } from "./server";
+import { preserveInvestmentAllocation, syncInvestmentCash } from "@/features/investments/cash-sync";
 import { splitAllocationSources } from "./lib/sources";
 import { fundUncoveredPlanPurchases } from "@/features/goals/purchase-recovery";
 
@@ -224,10 +224,7 @@ export async function updateAllocations(input: unknown): Promise<MutateResult> {
         .where(
             and(
                 eq(schema.paycheckAllocations.userId, userId),
-                isNull(schema.paycheckAllocations.incomeTransactionId),
-                isNull(schema.paycheckAllocations.releasedPlanId),
-                isNull(schema.paycheckAllocations.releasedBillId),
-                isNull(schema.paycheckAllocations.investmentTransferId),
+                leftoverAllocationSource(),
                 eq(schema.paycheckAllocations.periodStartDate, periodStartIso),
             ),
         );
@@ -492,9 +489,7 @@ export async function updateAllocations(input: unknown): Promise<MutateResult> {
         await lockAllocationOwner(tx, userId);
         const freshAllocations = await tx.select().from(schema.paycheckAllocations).where(and(
             eq(schema.paycheckAllocations.userId, userId), eq(schema.paycheckAllocations.periodStartDate, periodStartIso),
-            isNull(schema.paycheckAllocations.incomeTransactionId), isNull(schema.paycheckAllocations.releasedPlanId),
-            isNull(schema.paycheckAllocations.releasedBillId),
-            isNull(schema.paycheckAllocations.investmentTransferId),
+            leftoverAllocationSource(),
         ));
         if (freshAllocations.length !== existingRows.length || freshAllocations.some(row =>
             !existingRows.some(old => old.id === row.id && old.amountCents === row.amountCents)))
@@ -524,10 +519,7 @@ export async function updateAllocations(input: unknown): Promise<MutateResult> {
             .where(
                 and(
                     eq(schema.paycheckAllocations.userId, userId),
-                isNull(schema.paycheckAllocations.incomeTransactionId),
-                isNull(schema.paycheckAllocations.releasedPlanId),
-                isNull(schema.paycheckAllocations.releasedBillId),
-                isNull(schema.paycheckAllocations.investmentTransferId),
+                leftoverAllocationSource(),
                     eq(
                         schema.paycheckAllocations.periodStartDate,
                         periodStartIso,
@@ -639,6 +631,7 @@ export async function updateAllocations(input: unknown): Promise<MutateResult> {
 const transferPiggyToGoalSchema = z.object({
     goalId: z.string().uuid(),
     amountCents: z.number().int().positive("Enter an amount greater than $0"),
+    expectedBalanceCents: z.number().int().nonnegative().optional(),
 });
 
 // Piggy money is already part of the user's balance. Moving it to a plan is a
@@ -656,7 +649,7 @@ export async function transferPiggyToGoal(
     const userId = await requireUserId();
     if (!userId) return { ok: false, error: "Not signed in" };
 
-    const { goalId, amountCents } = parsed.data;
+    const { goalId, amountCents, expectedBalanceCents } = parsed.data;
     const [goal] = await db
         .select({ id: schema.goals.id })
         .from(schema.goals)
@@ -671,21 +664,7 @@ export async function transferPiggyToGoal(
                 eq(schema.goals.userId, userId), eq(schema.goals.id, goalId), isNull(schema.goals.archivedAt),
             )).for("update");
             if (!activeGoal) throw new PublicActionError("Choose an active plan");
-            const [settings] = await tx
-                .select({ piggyBankCents: schema.settings.piggyBankCents })
-                .from(schema.settings)
-                .where(eq(schema.settings.userId, userId))
-                .limit(1);
-            if (!settings || settings.piggyBankCents < amountCents) {
-                throw new PublicActionError("That amount is no longer available in your piggy bank");
-            }
-
-            await tx
-                .update(schema.settings)
-                .set({
-                    piggyBankCents: sql`${schema.settings.piggyBankCents} - ${amountCents}`,
-                })
-                .where(eq(schema.settings.userId, userId));
+            await debitPiggyReserve(tx, userId, amountCents, expectedBalanceCents);
             await tx.insert(schema.goalFundingEvents).values({
                 userId,
                 goalId,
@@ -710,7 +689,61 @@ export async function transferPiggyToGoal(
     }
 
     revalidatePath("/goals");
-  revalidatePath("/projects", "layout");
+    revalidatePath("/projects", "layout");
     revalidatePath("/paycheck");
+    revalidatePath("/log");
+    return { ok: true };
+}
+
+const piggyAllocationAmount = z.object({
+    amountCents: z.number().int().positive("Enter an amount greater than $0"),
+    expectedBalanceCents: z.number().int().nonnegative(),
+});
+const piggyAllocation = z.discriminatedUnion("targetKind", [
+    piggyAllocationAmount.extend({ targetKind: z.literal("envelope"), envelopeId: z.string().uuid() }),
+    piggyAllocationAmount.extend({ targetKind: z.literal("investment") }),
+]);
+
+export async function allocatePiggyReserve(input: unknown): Promise<MutateResult> {
+    const parsed = piggyAllocation.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Choose a destination and enter an amount greater than $0." };
+    const userId = await requireUserId();
+    if (!userId) return { ok: false, error: "Not signed in" };
+
+    const allocation = parsed.data;
+    const { targetKind, amountCents, expectedBalanceCents } = allocation;
+    try {
+        await db.transaction(async tx => {
+            await lockAllocationOwner(tx, userId);
+            const today = format(await getUserToday(userId, tx), "yyyy-MM-dd");
+            const configuration = await loadFinancialConfiguration(userId, tx);
+            const payDate = configuration.period(today).current;
+            const envelope = targetKind === "envelope"
+                ? configuration.at(today).envelopes.find(row => row.id === allocation.envelopeId && !row.isPiggy &&
+                    (!row.archivedAt || format(row.archivedAt, "yyyy-MM-dd") > today))
+                : undefined;
+            if (targetKind === "envelope" && !envelope) throw new PublicActionError("Choose an active envelope.");
+            if (targetKind === "investment") await syncInvestmentCash(userId, today, tx);
+
+            await debitPiggyReserve(tx, userId, amountCents, expectedBalanceCents);
+            await tx.insert(schema.paycheckAllocations).values({
+                userId, fromPiggy: true, periodStartDate: payDate, assignedPayDate: payDate,
+                targetKind, envelopeId: envelope?.id, amountCents,
+            });
+            if (envelope) {
+                await tx.insert(schema.envelopeFundingEvents).values({
+                    userId, envelopeId: envelope.id, envelopeName: envelope.name,
+                    sourcePeriodStartDate: payDate, targetPeriodStartDate: today,
+                    amountCents, note: "Moved from Piggy reserve",
+                });
+            } else {
+                await preserveInvestmentAllocation(userId, payDate, amountCents, tx);
+            }
+        });
+    } catch (error) {
+        return { ok: false, error: actionError(error, "Could not move Piggy reserve.") };
+    }
+
+    for (const path of ["/goals", "/log", "/paycheck"]) revalidatePath(path);
     return { ok: true };
 }

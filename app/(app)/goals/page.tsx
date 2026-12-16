@@ -43,14 +43,16 @@ export default async function GoalsPage() {
       ),
   ]);
 
-  const { settings } = configuration.at(format((await getUserToday(user.id)), "yyyy-MM-dd"));
-  if (!settings) throw new Error("Unreachable: layout guards settings row");
-
-  const today = (await getUserToday(user.id));
+  const today = await getUserToday(user.id);
+  const todayIso = format(today, "yyyy-MM-dd");
+  const { settings, envelopes } = configuration.at(todayIso);
+  const reserveEnvelopes = envelopes
+    .filter(row => !row.isPiggy && (!row.archivedAt || format(row.archivedAt, "yyyy-MM-dd") > todayIso))
+    .map(({ id, name }) => ({ id, name }));
   // Local-zone parse for both anchor and per-goal targetDate — see
   // lib/dates.ts:parseLocalIsoDate. parseISO would land on UTC midnight and
   // shift "days left" in negative-UTC zones.
-  const nextPay = parseLocalIsoDate(configuration.period(format(today, "yyyy-MM-dd")).next);
+  const nextPay = parseLocalIsoDate(configuration.period(todayIso).next);
 
   const goals: GoalRow[] = goalRows
     .map((g) => {
@@ -154,9 +156,7 @@ export default async function GoalsPage() {
       return a.targetDate.localeCompare(b.targetDate);
     });
 
-  const priorityPlans: PriorityPlanRow[] = priorityRows
-    .filter((row) => !row.sourceGoalId)
-    .map((row) => ({
+  const priorityPlans: PriorityPlanRow[] = priorityRows.map((row) => ({
     id: row.id,
     sourceTransactionId: row.sourceTransactionId,
     sourceGoalId: row.sourceGoalId,
@@ -175,9 +175,11 @@ export default async function GoalsPage() {
   return (
     <GoalsClient
       goals={goals}
-      priorityPlans={priorityPlans}
+      priorityPlans={priorityPlans.filter(row => !row.sourceGoalId)}
+      reserveRecoveries={priorityPlans.filter(row => !row.completedAt && row.fundedCents < row.originalCents)}
+      reserveEnvelopes={reserveEnvelopes}
       piggyBankCents={settings.piggyBankCents}
-      asOfDate={format(today, "yyyy-MM-dd")}
+      asOfDate={todayIso}
     />
   );
 }

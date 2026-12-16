@@ -203,20 +203,20 @@ export const paycheckAllocations = pgTable("paycheck_allocations", {
     userId: uuid("user_id")
         .notNull()
         .references(() => users.id, { onDelete: "cascade" }),
-    // First day of the paycheck period that just ended (the source of leftover).
+    // The source paycheck period. Piggy transfers use the current paycheck.
     periodStartDate: date("period_start_date").notNull(),
-    // Null identifies unused envelope budget. Income keeps its original Log
-    // entry so assigning it twice or deleting its funding source is impossible.
+    // Income keeps its original Log entry so assignments retain their source.
     incomeTransactionId: uuid("income_transaction_id").references(
         () => transactions.id, { onDelete: "restrict" },
     ),
     releasedPlanId: uuid("released_plan_id").references(() => planCompletions.goalId, { onDelete: "restrict" }),
     releasedBillId: uuid("released_bill_id").references(() => billSettlements.id, { onDelete: "restrict" }),
     investmentTransferId: uuid("investment_transfer_id").references(() => investmentTransfers.id, { onDelete: "restrict" }),
+    fromPiggy: boolean("from_piggy").notNull().default(false),
     // The paycheck receiving the allocation, even for backdated income.
     // Null preserves legacy allocations' existing investment behavior.
     assignedPayDate: date("assigned_pay_date"),
-    // 'goal' | 'envelope' | 'piggy' | 'investment' — where the leftover went.
+    // Destination: recovery, goal, envelope, piggy, or investment.
     targetKind: text("target_kind").notNull(),
     // Set when targetKind === 'goal'. No FK so soft-deleted goals don't lose
     // their allocation history.
@@ -232,6 +232,11 @@ export const paycheckAllocations = pgTable("paycheck_allocations", {
         .notNull()
         .defaultNow(),
 }, (table) => [
+    check("allocation_piggy_source", sql`NOT ${table.fromPiggy} OR (
+        ${table.incomeTransactionId} IS NULL AND ${table.releasedPlanId} IS NULL
+        AND ${table.releasedBillId} IS NULL AND ${table.investmentTransferId} IS NULL
+        AND ${table.assignedPayDate} IS NOT NULL AND ${table.targetKind} IN ('envelope', 'investment')
+    )`),
     pgPolicy("allocation_owner_read", {
         for: "select", to: "authenticated",
         using: sql`(select auth.uid()) = ${table.userId}`,

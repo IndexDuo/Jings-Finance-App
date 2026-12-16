@@ -88,6 +88,11 @@ If you already host a separate demo, apply `0004_scheduled_paycheck_log.sql` and
 rerun `scripts/demo/expiry.sql` in the same database transaction. This lets demo
 reset and expiry remove the new paycheck records along with the rest of each copy.
 
+For the expanded Piggy reserve picker, apply
+`lib/db/migrations/0005_piggy_reserve_allocations.sql` once before deploying an
+existing personal copy or demo. This lets Paycheck history identify where an
+envelope or investment move came from.
+
 In Supabase **Authentication → URL Configuration**, set:
 
 - **Site URL:** `http://localhost:3000`

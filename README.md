@@ -71,6 +71,8 @@ Suppose a finished Project has $375 of unused funded savings. Finishing it relea
 
 Money waiting for a decision remains visible as an amount to assign. Its source stays attached to the allocation, so you can follow where it came from and where it went.
 
+You can move money out of Piggy reserve later from Plans. For example, if a repair needs $75 and Piggy has $125, choosing that recovery suggests $75 and leaves $50 in Piggy.
+
 ### Seeing the plan and what actually happened
 
 An investment suggestion and a recorded investment transfer are separate. If the app suggests $500 and you actually transfer $400, record $400; the app keeps both numbers visible. Recording a transfer does not move money for you.
